@@ -33,6 +33,8 @@
       maxTextSize: MMS.CONFIG.MAX_SOURCE_CHARS,
       maxEdges: 2000,
       theme: theme === 'dark' ? 'dark' : 'default',
+      themeVariables: theme === 'dark' ? {lineColor: '#b6c6d9'} : {},
+      flowchart: {nodeSpacing: 32, rankSpacing: 32, padding: 14},
       fontFamily: fontFamily
     };
   }
@@ -43,7 +45,7 @@
       'theme=' + (theme === 'dark' ? 'dark' : 'default'),
       'font=' + fontFamily,
       'securityLevel=strict',
-      'flowchart=default',
+      'flowchart=adaptive-color-2',
       'maxTextSize=' + MMS.CONFIG.MAX_SOURCE_CHARS
     ].join(';');
   }
@@ -146,6 +148,9 @@
       var fontFamily = job.fontFamily || 'ui-monospace, SFMono-Regular, Menlo, monospace';
       var renderId = job.renderId || nextRenderId(job.uid);
       try {
+        if (/^[ \t]*(?:flowchart|graph)\b/im.test(job.source)) {
+          fontFamily = '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif';
+        }
         engine.initialize(baseConfig(job.theme, fontFamily));
         return Promise.resolve(engine.render(renderId, job.source)).then(
           function (result) {

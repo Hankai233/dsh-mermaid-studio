@@ -27,12 +27,19 @@
 
 
     /* viewport */
-    '.mms-vp{position:relative;user-select:none;-webkit-user-select:none;height:clamp(180px,42vh,560px);overflow:hidden;cursor:grab;touch-action:pan-y;background:var(--mms-bg);contain:paint}',
+    '.mms-vp{position:relative;user-select:none;-webkit-user-select:none;height:150px;overflow:hidden;cursor:grab;touch-action:pan-y;background:var(--mms-bg);contain:paint}',
+    '.mms-card[data-mms-state="error"] .mms-vp{height:200px!important;overflow:auto}',
     '.mms-vp:focus-visible{outline:2px solid var(--mms-accent);outline-offset:-2px}',
     /* Floating controls: hidden until the pointer is over the diagram (or focus is inside it), bottom-right. pointer-events stay off while hidden so the row never swallows a drag. */
     '.mms-float{position:absolute;right:10px;top:10px;z-index:6;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;border:1px solid var(--mms-border);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));backdrop-filter:blur(6px);box-shadow:var(--dsw-shadow-lv2,0 6px 18px rgba(0,0,0,.18));opacity:0;transform:translateY(-4px);pointer-events:none;transition:opacity .12s ease,transform .12s ease}',
     '.mms-card:hover .mms-float,.mms-float:focus-within{opacity:1;transform:none;pointer-events:auto}',
+    '.mms-card > .mms-float{position:static;opacity:1;pointer-events:auto;transform:none;justify-content:flex-end;flex-wrap:wrap;padding:4px 8px;border:0;border-bottom:1px solid var(--mms-border);border-radius:0;box-shadow:none;background:transparent}',
     '.mms-float .mms-btn{width:28px;height:28px;padding:0;min-width:0;display:inline-flex;align-items:center;justify-content:center}',
+    '.mms-float .mms-layout{width:auto;padding:0 8px;font-size:12px;color:var(--mms-accent);margin-right:auto}',
+    '.mms-float .mms-colors{width:auto;padding:0 8px;font-size:12px;color:var(--mms-label)}',
+    '.mms-float .mms-colors[aria-pressed="true"]{background:var(--mms-bg-2);color:var(--mms-label)}',
+    '.mms-card[data-view="code"] .mms-colors{display:none}',
+    '.mms-float [hidden],.mms-card[data-view="code"] .mms-layout{display:none!important}',
     '.mms-float .mms-btn svg{display:block;width:16px;height:16px}',
     '.mms-float-note{margin:0 8px 0 6px;font:11px/1.4 inherit;color:var(--dsw-alias-state-warn-label,#b27a00);white-space:nowrap}',
     '@media (prefers-reduced-motion:reduce){.mms-float{transition:none}}',

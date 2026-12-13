@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const context = vm.createContext({});
+for (const name of ['viewport', 'card']) {
+  const path = new URL(`../src/client/${name}.js`, import.meta.url);
+  vm.runInContext(await readFile(path, 'utf8'), context);
+}
+const { inlineLayout, flowInternals } = context.__MMS__;
+const { flowColors, flowRole, flowHints, flowEndpoints, verticalSource, preferVertical } = flowInternals;
+
+test('inline fit contains tall and wide diagrams with padding', () => {
+  for (const width of [290, 640, 960, 1800]) {
+    for (const [w, h] of [[1580, 158], [338, 879], [130, 50], [1100, 16900]]) {
+      const { scale, height } = inlineLayout(width, { w, h });
+      assert(scale > 0 && scale <= 1 && height <= 8184);
+      assert(scale * w <= width - 23.99 && scale * h <= height - 23.99);
+    }
+  }
+});
+
+test('LR layout has hysteresis and only changes a simple flowchart header', () => {
+  const wide = { w: 1580, h: 158 };
+  assert(preferVertical(640, wide, false));
+  assert(!preferVertical(1800, wide, true));
+  assert(preferVertical(1290, wide, true));
+  assert(!preferVertical(1290, wide, false));
+  assert.equal(verticalSource('%% note\ngraph LR;A-->B'), '%% note\ngraph TD;A-->B');
+  for (const source of ['flowchart TD\nA-->B', 'sequenceDiagram\nA->>B: LR', 'flowchart LR\n subgraph A\n end']) {
+    assert.equal(verticalSource(source), source);
+  }
+});
+
+test('label semantics take precedence over connections and groups', () => {
+  const cases = { 配置: 'input', 训练运行: 'work', 训练日志: 'aux', 分片检验: 'check', 评分记录: 'output',
+    下一轮实验: 'end', 日志输出: 'output', 'Training failed': 'error', Validation: 'check' };
+  for (const [label, expected] of Object.entries(cases)) {
+    assert.equal(flowRole(label, 2, 1, false, 'work'), expected, label);
+  }
+  assert.equal(flowRole('X', 1, 2, false), 'check');
+  assert.equal(flowRole('Y', 1, 1, false, 'input'), 'input');
+  assert.equal(flowRole('Z', 2, 1, false), 'output');
+});
+
+test('recognise explicit styles, groups and edge IDs with underscores', () => {
+  const hints = flowHints('graph TD\nsubgraph G\n A-->B\nend\nstyle A fill:red;class B,C tag;classDef tag fill:blue;classDef default color:red');
+  assert.deepEqual([...hints.custom], ['A', 'B', 'C']);
+  assert.deepEqual([...hints.classes], ['tag', 'default']);
+  assert.equal(hints.groups.get('A'), 'input');
+  assert.deepEqual([...flowEndpoints('L_a_1_b_2_0', '', new Set(['a_1', 'b_2']))], ['a_1', 'b_2']);
+});
+
+function luminance(hex) {
+  return hex.slice(1).match(/../g).reduce((sum, value, i) => {
+    const x = parseInt(value, 16) / 255;
+    const linear = x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    return sum + [0.2126, 0.7152, 0.0722][i] * linear;
+  }, 0);
+}
+
+test('both palettes keep text and outline contrast against node fills', () => {
+  for (const theme of Object.values(flowColors)) {
+    for (const [fill, border, text] of Object.values(theme)) {
+      for (const [color, minimum] of [[border, 3], [text, 4.5]]) {
+        const x = luminance(fill) + 0.05, y = luminance(color) + 0.05;
+        assert(Math.max(x / y, y / x) >= minimum);
+      }
+    }
+  }
+});

@@ -64,6 +64,7 @@ function makeCardFactory(created) {
     const state = { phase: 'pending', rejectedDirectives: false };
     const calls = { showPending: 0, showSvg: 0, showError: 0 };
     const card = {
+      displaySource: (source) => source,
       el: el,
       key: options.key,
       source: options.source,

@@ -299,7 +299,7 @@
 
       blockRecord.fence = fence;
       blockRecord.source = fence.source;
-      blockRecord.key = keyFor(fence.source, block);
+      blockRecord.key = keyFor(blockRecord.card.displaySource(fence.source), block);
       blockRecord.card.el.setAttribute('data-mms-key', blockRecord.key.slice(0, 16));
       blockRecord.dirty = false;
       if (changed) {
@@ -449,7 +449,7 @@
         return;
       }
       var theme = app.theme();
-      var key = keyFor(blockRecord.source, blockRecord.block);
+      var key = keyFor(card.displaySource(blockRecord.source), blockRecord.block);
       blockRecord.key = key;
       card.key = key;
       card.state.rejectedDirectives = !!blockRecord.fence.rejected;
@@ -471,7 +471,7 @@
       app.cache
         .get(key)
         .then(function (record) {
-          if (disposed || !blockRecord.block.isConnected) return;
+          if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
           if (blockRecord.job && blockRecord.job.superseded) return;
           if (record) {
             card.setSkeletonSize(record.width, record.height);
@@ -486,6 +486,7 @@
           enqueue(blockRecord, key, theme);
         })
         .catch(function (error) {
+          if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
           app.stats.error('cache get: ' + error.message);
           enqueue(blockRecord, key, theme);
         });
@@ -501,7 +502,7 @@
       var job = {
         uid: uid('j'),
         key: key,
-        source: blockRecord.source,
+        source: blockRecord.card.displaySource(blockRecord.source),
         theme: theme,
         renderId: app.nextRenderId(blockRecord.uid),
         fontFamily: app.fontFamily(blockRecord.block),
@@ -638,7 +639,7 @@
       var job = {
         uid: uid('bg'),
         key: target.key,
-        source: target.source,
+        source: target.card.displaySource(target.source),
         theme: app.theme(),
         renderId: app.nextRenderId(target.uid),
         fontFamily: app.fontFamily(target.block),
@@ -747,7 +748,7 @@
       if (outcome.type === 'ready') {
         var record = app.cache.makeRecord({
           key: target.key,
-          source: target.source,
+          source: target.card.displaySource(target.source),
           svg: outcome.svg,
           width: 0,
           height: 0,
@@ -822,7 +823,7 @@
       roots.forEach(function (record) {
         record.cards.forEach(function (blockRecord) {
           if (!blockRecord.block.isConnected) return;
-          var key = keyFor(blockRecord.source, blockRecord.block);
+          var key = keyFor(blockRecord.card.displaySource(blockRecord.source), blockRecord.block);
           blockRecord.key = key;
           blockRecord.card.key = key;
           // Cache first: the other theme's SVG is usually already there.

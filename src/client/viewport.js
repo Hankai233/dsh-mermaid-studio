@@ -20,6 +20,12 @@
 
   var WHEEL_FACTOR = 0.0015;
 
+  function inlineLayout(width, content) {
+    var scale = Math.min(1, Math.max(1, width - 24) / content.w, 8160 / content.h);
+    return {scale: scale, height: Math.max(88, Math.ceil(content.h * scale) + 24)};
+  }
+  MMS.inlineLayout = inlineLayout;
+
   function createViewport(options) {
     var viewport = options.viewport;
     var stage = options.stage;
@@ -121,12 +127,19 @@
       // "Fit" shrinks an oversized diagram and never blows a small one up: a
       // 90px-wide flowchart at full-card width would be 14x type. Users who want
       // it bigger zoom in.
-      if (mode === 'width') s = Math.min(1, view.w / content.w);
+      if (!alwaysZoom && content.w > 0 && content.h > 0) {
+        var layout = inlineLayout(view.w, content);
+        var height = layout.height + 'px';
+        if (viewport.style.height !== height) viewport.style.height = height;
+        view.h = layout.height;
+        s = layout.scale;
+        if (options.onFit) options.onFit(view.w, content);
+      } else if (mode === 'width') s = Math.min(1, view.w / content.w);
       else s = Math.min(1, view.w / content.w, view.h / content.h);
       if (!isFinite(s) || s <= 0) return false;
       state.s = s;
       state.x = (view.w - content.w * s) / 2;
-      state.y = mode === 'width' ? Math.min(0, (view.h - content.h * s) / 2) : (view.h - content.h * s) / 2;
+      state.y = (view.h - content.h * s) / 2;
       state.mode = mode;
       state.fitted = true;
       apply();

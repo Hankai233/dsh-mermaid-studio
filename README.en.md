@@ -19,7 +19,8 @@ English | [中文](README.md)
 - **Rendering**: mermaid 11.17.2 is bundled, no network. Renders run one at a time with a 15 s timeout and a breaker after two consecutive timeouts, so one bad diagram cannot hold up the rest.
 - **Cache**: memory plus IndexedDB. A hit is injected directly with no flash, and survives reloads and restarts.
 - **Gestures**: Ctrl/⌘ + wheel zooms around the pointer, drag pans, double-click toggles between fit and 1:1.
-- **Controls**: no persistent toolbar. Hovering the diagram floats six buttons at the top-right (zoom in, zoom out, reset, source, export, fullscreen); they hide when the pointer leaves.
+- **Layout** Cards fit the diagram height and keep controls above the canvas. Wide, simple LR flowcharts can switch to vertical layout automatically. Restore the original orientation from the toolbar. The source stays intact.
+- **Automatic colors** Flowcharts use English and Chinese labels, connections and groups to select light or dark theme colors. Authored styles take priority. Toggle colors per diagram in the toolbar.
 - **Fullscreen**: a CSS overlay, not the system F11. Esc closes it and focus returns to the trigger; the zoom percentage is editable.
 - **Export**: SVG only, serialised from the filtered tree.
 - **Theme**: always follows the host's light/dark mode, with separate cache entries for each.
@@ -28,7 +29,7 @@ English | [中文](README.md)
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/card-light.png" alt="Diagram card in the light theme"><br><sub>Light: the fence becomes a card; hovering floats the controls</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/card-light.png" alt="Diagram card in the light theme"><br><sub>Light theme (previous toolbar)</sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/card-dark.png" alt="Diagram card in the dark theme"><br><sub>Dark: follows the host, both themes cached separately</sub></td>
   </tr>
   <tr>
@@ -92,8 +93,7 @@ Work in this order and confirm each step before moving on:
    call plugin_manager install_bundle with target set to that directory.
 4. If dsh-mermaid-smooth is still enabled, disable it first.
 5. Restart DSH as prompted, then send a mermaid fence and confirm a diagram card
-   appears and hovering it floats six buttons (zoom in, zoom out, reset, source,
-   export, fullscreen).
+   appears with zoom, reset, source, export and fullscreen controls above it.
 6. Report: the absolute paths you changed, the sha256 of the build output, and
    what you actually saw in step 5.
 
