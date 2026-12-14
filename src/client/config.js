@@ -53,6 +53,14 @@
     SKELETON_MIN_PX: 96,
     SKELETON_MAX_PX: 420,
     SKELETON_PER_LINE_PX: 34,
+    /**
+     * Inline card height ceiling, as a share of the window height. Past this the
+     * card stops growing and scrolls: a rotated flowchart is taller than it is
+     * wide, so "fit the diagram height" alone pushed the next message screens away.
+     */
+    INLINE_MAX_VH: 0.7,
+    /** Floor for that ceiling, so a very short window still shows a usable card. */
+    INLINE_MIN_PX: 160,
     RENDER_TIMEOUT_MS: 15000,
     /**
      * Quiet time between two renders. Concurrency 1 protects the global config,

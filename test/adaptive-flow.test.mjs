@@ -9,7 +9,7 @@ for (const name of ['viewport', 'card']) {
   vm.runInContext(await readFile(path, 'utf8'), context);
 }
 const { inlineLayout, flowInternals } = context.__MMS__;
-const { flowColors, flowRole, flowHints, flowEndpoints, verticalSource, preferVertical } = flowInternals;
+const { flowColors, flowRole, flowHints, flowEndpoints, bareId, clusterGroup, verticalSource, preferVertical } = flowInternals;
 
 test('inline fit contains tall and wide diagrams with padding', () => {
   for (const width of [290, 640, 960, 1800]) {
@@ -50,6 +50,38 @@ test('recognise explicit styles, groups and edge IDs with underscores', () => {
   assert.deepEqual([...hints.classes], ['tag', 'default']);
   assert.equal(hints.groups.get('A'), 'input');
   assert.deepEqual([...flowEndpoints('L_a_1_b_2_0', '', new Set(['a_1', 'b_2']))], ['a_1', 'b_2']);
+});
+
+test('node and cluster ids lose mermaid\u2019s diagram prefix', () => {
+  assert.equal(bareId('flowchart-A-1'), 'A');
+  assert.equal(bareId('flowchart-node_1-12'), 'node_1');
+  assert.equal(bareId('flowchart-sg1'), 'sg1');
+  assert.equal(bareId('sg1'), 'sg1');
+  assert.equal(bareId(''), '');
+  assert.equal(bareId(undefined), '');
+});
+
+test('a cluster finds its group through its own id or the nodes it holds', () => {
+  const hints = flowHints('graph TD\nsubgraph sg1\n A-->B\nend');
+  // mermaid renders the cluster as `<g id="flowchart-sg1">`; the hint is keyed `sg1`.
+  assert.equal(clusterGroup(['flowchart-sg1'], hints), 'input');
+  assert.equal(clusterGroup(['sg1'], hints), 'input');
+  // An id mermaid changed shape still resolves through a node inside the cluster.
+  assert.equal(clusterGroup(['flowchart-unknown-0', 'flowchart-A-1'], hints), 'input');
+  assert.equal(clusterGroup(['flowchart-unknown-0'], hints), null);
+  assert.equal(clusterGroup([], hints), null);
+});
+
+test('a too-tall diagram keeps its scale, caps the card and scrolls', () => {
+  const tall = inlineLayout(640, { w: 338, h: 1800 }, 420);
+  assert.equal(tall.clipped, true);
+  assert.equal(tall.height, 420);
+  assert.equal(tall.scrollHeight, 1824);
+  assert.equal(tall.scale, 1);
+  // No ceiling (no window) and a ceiling above the natural height both keep the old shape.
+  assert.equal(inlineLayout(640, { w: 338, h: 1800 }, 0).clipped, false);
+  assert.equal(inlineLayout(640, { w: 338, h: 1800 }, 4000).clipped, false);
+  assert.equal(inlineLayout(640, { w: 338, h: 1800 }, 4000).height, 1824);
 });
 
 function luminance(hex) {

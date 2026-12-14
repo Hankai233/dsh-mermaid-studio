@@ -180,6 +180,30 @@
     return null;
   }
 
+  /**
+   * mermaid prefixes every id it generates with the diagram id: `flowchart-A-1`
+   * for a node, `flowchart-sg1` for a cluster. The hints are keyed by the ids the
+   * author wrote, so the prefix has to come off before any lookup.
+   */
+  function bareId(id) {
+    return String(id || '').replace(/^flowchart-(.+)-\d+$/, '$1').replace(/^flowchart-(.+)$/, '$1');
+  }
+
+  /**
+   * Which colour family a cluster belongs to.
+   *
+   * The cluster's own id is the first guess, but mermaid does not promise that
+   * the prefix survives, so the second guess is the nodes it holds: a subgraph
+   * then colours itself the way its flow does, which is what reads best anyway.
+   */
+  function clusterGroup(candidates, hints) {
+    for (var i = 0; i < candidates.length; i += 1) {
+      var id = bareId(candidates[i]);
+      if (id && hints.groups.has(id)) return hints.groups.get(id);
+    }
+    return null;
+  }
+
   function paintFlow(svg, source, dark) {
     var palette = dark ? flowColors.dark : flowColors.light;
     var hints = flowHints(source), nodes = new Map(), saved = new Map();
@@ -198,7 +222,7 @@
     }
     try {
       svg.querySelectorAll('g.node').forEach(function (el) {
-        var id = el.id.replace(/^flowchart-(.+)-\d+$/, '$1');
+        var id = bareId(el.id);
         nodes.set(id, {el:el, incoming:0, outgoing:0});
       });
       var line = dark ? '#b6c6d9' : '#526782';
@@ -235,8 +259,12 @@
       });
       svg.querySelectorAll('g.cluster').forEach(function (el) {
         var rect = el.querySelector(':scope > rect');
-        if (!rect || authored(el,el.id) || hints.classes.has('default') || rect.style.fill || rect.style.stroke) return;
-        var colors = palette[hints.groups.get(el.id) || 'aux'];
+        if (!rect) return;
+        var own = el.getAttribute('data-id') || el.id;
+        if (authored(el, bareId(own)) || hints.classes.has('default') || rect.style.fill || rect.style.stroke) return;
+        var candidates = [own];
+        el.querySelectorAll('g.node').forEach(function (node) { candidates.push(node.id); });
+        var colors = palette[clusterGroup(candidates, hints) || 'aux'];
         set(rect,'fill',colors[1]); set(rect,'fill-opacity',dark ? '0.085' : '0.065');
         set(rect,'stroke',colors[1]); set(rect,'stroke-opacity','0.55');
         set(rect,'rx','10px'); set(rect,'ry','10px');
@@ -245,7 +273,10 @@
     return restore;
   }
 
-  MMS.flowInternals = {flowColors, flowRole, flowHints, flowEndpoints, verticalSource, preferVertical};
+  MMS.flowInternals = {
+    flowColors, flowRole, flowHints, flowEndpoints, bareId, clusterGroup,
+    verticalSource, preferVertical
+  };
 
   function createCard(app, fence) {
     var config = app.config;

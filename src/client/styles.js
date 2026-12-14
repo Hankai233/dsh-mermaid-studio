@@ -30,6 +30,9 @@
     '.mms-vp{position:relative;user-select:none;-webkit-user-select:none;height:150px;overflow:hidden;cursor:grab;touch-action:pan-y;background:var(--mms-bg);contain:paint}',
     '.mms-card[data-mms-state="error"] .mms-vp{height:200px!important;overflow:auto}',
     '.mms-vp:focus-visible{outline:2px solid var(--mms-accent);outline-offset:-2px}',
+    /* Past the height ceiling the card keeps its scale and scrolls instead of growing. */
+    '.mms-vp[data-clipped="1"]{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}',
+    '.mms-vp-scroll{width:1px;height:0;pointer-events:none}',
     /* Floating controls: hidden until the pointer is over the diagram (or focus is inside it), bottom-right. pointer-events stay off while hidden so the row never swallows a drag. */
     '.mms-float{position:absolute;right:10px;top:10px;z-index:6;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;border:1px solid var(--mms-border);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));backdrop-filter:blur(6px);box-shadow:var(--dsw-shadow-lv2,0 6px 18px rgba(0,0,0,.18));opacity:0;transform:translateY(-4px);pointer-events:none;transition:opacity .12s ease,transform .12s ease}',
     '.mms-card:hover .mms-float,.mms-float:focus-within{opacity:1;transform:none;pointer-events:auto}',

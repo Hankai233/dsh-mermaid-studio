@@ -19,8 +19,8 @@ English | [中文](README.md)
 - **Rendering**: mermaid 11.17.2 is bundled, no network. Renders run one at a time with a 15 s timeout and a breaker after two consecutive timeouts, so one bad diagram cannot hold up the rest.
 - **Cache**: memory plus IndexedDB. A hit is injected directly with no flash, and survives reloads and restarts.
 - **Gestures**: Ctrl/⌘ + wheel zooms around the pointer, drag pans, double-click toggles between fit and 1:1.
-- **Layout** Cards fit the diagram height and keep controls above the canvas. Wide, simple LR flowcharts can switch to vertical layout automatically. Restore the original orientation from the toolbar. The source stays intact.
-- **Automatic colors** Flowcharts use English and Chinese labels, connections and groups to select light or dark theme colors. Authored styles take priority. Toggle colors per diagram in the toolbar.
+- **Layout**: Cards fit the diagram height, capped at 70% of the viewport with vertical scrolling past that, and keep controls above the canvas. Wide, simple LR flowcharts can switch to vertical layout automatically. Restore the original orientation from the toolbar. The source stays intact.
+- **Automatic colors**: Flowcharts use English and Chinese labels, connections and groups to select light or dark theme colors. Authored styles take priority. Toggle colors per diagram in the toolbar.
 - **Fullscreen**: a CSS overlay, not the system F11. Esc closes it and focus returns to the trigger; the zoom percentage is editable.
 - **Export**: SVG only, serialised from the filtered tree.
 - **Theme**: always follows the host's light/dark mode, with separate cache entries for each.
