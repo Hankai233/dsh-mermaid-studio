@@ -29,7 +29,7 @@ English | [中文](README.md)
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/card-light.png" alt="Diagram card in the light theme"><br><sub>Light theme (previous toolbar)</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/card-light.png" alt="Diagram card in the light theme"><br><sub>Light: controls above the canvas, nodes colored by role</sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/card-dark.png" alt="Diagram card in the dark theme"><br><sub>Dark: follows the host, both themes cached separately</sub></td>
   </tr>
   <tr>

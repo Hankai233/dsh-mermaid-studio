@@ -29,7 +29,7 @@ DeepSeek Harness 插件：对话里的 mermaid 围栏直接渲染成图。图能
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/card-light.png" alt="浅色主题下的图表卡片"><br><sub>浅色主题（旧版工具栏）</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/card-light.png" alt="浅色主题下的图表卡片"><br><sub>浅色：工具栏在画布上方，节点按含义配色</sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/card-dark.png" alt="暗色主题下的图表卡片"><br><sub>暗色：跟随 DSH，亮暗两套各自缓存</sub></td>
   </tr>
   <tr>

@@ -265,7 +265,6 @@
         el.querySelectorAll('text,tspan,.nodeLabel,.label,foreignObject div,foreignObject span,foreignObject p').forEach(function (text) {
           if (!text.style.color) set(text,'color',colors[2]);
           if (!text.style.fill) set(text,'fill',colors[2]);
-          if (!text.style.fontWeight) set(text,'font-weight','500');
         });
       });
       svg.querySelectorAll('g.cluster').forEach(function (el) {
