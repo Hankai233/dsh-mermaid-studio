@@ -51,14 +51,14 @@
 | 2026-12-14 | 修复 / 变更 | 子图配色不再一律灰；卡片高度封顶 70vh、超出改为卡片内纵向滚动；§6 补外部 PR 保留原作者的例外 | `141a424` |
 | 2026-12-14 | 修复 | P3 收尾：frontmatter 纵排、纵排失败后按钮复位、配色失败不再反复重试、删死代码 | `7fbf737` |
 | 2026-12-14 | 修复 | 配色阶段加的字重把长标签末字挤出框；重截 README 的浅色 / 暗色截图 | — |
-| 2026-12-14 | 发布 | 0.3.0 发到 npm（推送 tag `v0.3.0` 触发 GitHub Actions） | — |
+| 2026-12-14 | 发布 | 0.3.0 发到 npm（`workflow_dispatch` @ main `e42717d`，Trusted Publishing + provenance；tag `v0.3.0` 仍指 8834455） | `e42717d` |
 | 2026-12-14 | 发布 | 发布改为 npm Trusted Publishing（OIDC），不再依赖长期 `NPM_TOKEN` | `d5364e6` |
 
 ## [未发布]
 
 ### 变更
 
-- 2026-12-14 · **发布从长期 `NPM_TOKEN` 切到 npm Trusted Publishing（OIDC）。** 账号开了「发布需 2FA」后，仓库 secret 里那个 token 连试 5 次都是 `EOTP`（`This operation requires a one-time password`）；npm 登录时自己也提示「绕过 2FA 的 token 正在被限制用于直接发布」。workflow 改为 `id-token: write`、去掉 `NODE_AUTH_TOKEN` 与 setup-node 的 `registry-url`（留着一个 `_authToken=${NODE_AUTH_TOKEN}` 占位会让 npm 报错）、发布加 `--provenance`，并把 npm 升到支持 OIDC 的版本。npm 侧需在包的 Trusted publishers 里绑定 `Hankai233/dsh-mermaid-studio` + `npm-publish.yml`；绑定后 `NPM_TOKEN` secret 可以删掉。（`.github/workflows/npm-publish.yml`）（`d5364e6`）
+- 2026-12-14 · **发布从长期 `NPM_TOKEN` 切到 npm Trusted Publishing（OIDC）。** 账号开了「发布需 2FA」后，仓库 secret 里那个 token 连试 5 次都是 `EOTP`（`This operation requires a one-time password`）；npm 登录时自己也提示「绕过 2FA 的 token 正在被限制用于直接发布」。workflow 改为 `id-token: write`、去掉 `NODE_AUTH_TOKEN` 与 setup-node 的 `registry-url`（留着一个 `_authToken=${NODE_AUTH_TOKEN}` 占位会让 npm 报错）、发布加 `--provenance`，并把 npm 升到支持 OIDC 的版本。npm 侧需在包的 Trusted publishers 里绑定 `Hankai233/dsh-mermaid-studio` + `npm-publish.yml`；绑定后 `NPM_TOKEN` secret 可以删掉。已绑定；0.3.0 即经此路径发布（run `49315624444`，带 SLSA provenance）。（`.github/workflows/npm-publish.yml`）（`d5364e6`）
 
 ## 0.3.0 - 2026-12-14
 
@@ -79,12 +79,12 @@
 - 2026-11-14 · **清掉身份事故的残留，四处一起收。** ① 文档里不再写那个错误身份的字面值，只写清规则的成败：规则该记的是「不许用 `-c` 临时覆盖身份」，那个假地址留在文档里除了散布它没有任何作用。② `0.2.2` 的记录里引用了 4 个旧提交号：强推后它们已不在任何分支上，但 GitHub **仍能按 SHA 取到**（不可达对象不会立即回收），写进记录既指不到历史、又给那个错误身份多留一处入口 —— 改成描述换号这件事本身，不再指名旧号。③ 本机 reflog 与不可达对象仍留着那 4 个旧提交（`git log --reflog` 还查得到），已 `reflog expire --expire=now --all` + `gc --prune=now` 清掉，本机任何 git 视图都不会再显示那个作者。④ 需要留档的真实状态：那 4 个提交在 GitHub 上是**不可达但仍可取到**的对象，且被归到真实账号 `hanka`（显示名 Hanna Seweryn），所以仓库侧栏的 Contributors 仍会显示 2 个人 —— 默认分支、`/graphs/contributors`、`contributors` API 都只有 1 个（Hankai233）。客户端无法回收这些对象，彻底清除只能请 GitHub Support 处理（或等其内部 GC，不保证）。**教训**：`git fetch origin <sha>` 失败不代表对象在 GitHub 上不存在，那个判断是错的，正确做法是查 `repos/{owner}/{repo}/commits/{sha}`。（`AGENTS.md`、`docs/CHANGELOG.md`）（`a9edbfa`）
 - 2026-12-14 · **子图配色不再一律灰。** `paintFlow` 拿源码里的子图 id 去查簇的分组，但 mermaid 生成的簇 `id` 是 `<diagramId>-<子图id>`（节点那边早就剥了前缀，簇这边漏了），于是 `groups.get()` 恒不命中，所有簇都落到 `aux`，README 里「按分组配色」实际不成立；`style` / `class` 写在子图上同理不生效。新增 `bareId()` 统一剥前缀，簇查不到自己的 id 时退到「簇内节点」的语义；两条都用纯函数用例覆盖，不必起浏览器。（`src/client/card.js`、`test/adaptive-flow.test.mjs`）（`141a424`）
 - 2026-12-14 · **三处小修。** ① 带 YAML frontmatter 的 `LR` 流程图不再跳过纵排：`verticalSource()` 的正则没有 `m` 标志（它靠 `%%` 分组手工跳过注释行），frontmatter 挡在首行就永远匹配不到；改成先切掉 frontmatter 再改写正文，补了一条用例。② 切向纵排失败、`decide()` 命中负缓存时，`layoutButton` 会一直灰着 —— `disabled` 只在 `showSvg()` 复位，`showError()` 里补一次复位。③ 配色一旦抛错，此前每次注入都会重试并再闪一次「已保留原图配色」；现在用 `colorsBroken` 记住，只有用户再点一次按钮才重试。（`src/client/card.js`、`test/adaptive-flow.test.mjs`）（`7fbf737`）
-- 2026-12-14 · **配色不再把标签的最后一个字挤出框。** 配色阶段给节点文字加了 `font-weight:500`，而 mermaid 是按 400 量好框宽的：长标签（例如「消息里的 mermaid 围栏」）正好用满量好的宽度，加粗后多出几像素，`foreignObject` 一裁，末字就没了。重截 README 截图时发现。事后染色只该改颜色，不该改尺寸 —— 去掉了这行，绘制结果与未配色时逐像素同宽。（`src/client/card.js`）（—）
+- 2026-12-14 · **配色不再把标签的最后一个字挤出框。** 配色阶段给节点文字加了 `font-weight:500`，而 mermaid 是按 400 量好框宽的：长标签（例如「消息里的 mermaid 围栏」）正好用满量好的宽度，加粗后多出几像素，`foreignObject` 一裁，末字就没了。重截 README 截图时发现。事后染色只该改颜色，不该改尺寸 —— 去掉了这行，绘制结果与未配色时逐像素同宽。（`src/client/card.js`）（`8834455`）
 
 ### 文档
 
 - 2026-12-14 · `AGENTS.md` 第 6 节加例外：合并外部 PR 时保留原作者身份。§6 只约束本仓库自己产生的提交，判断依据是「谁写的这段改动」而不是「谁合的」—— 不为了满足规则去重写别人的提交，否则贡献会从对方账号上抹掉。（`AGENTS.md`）（`141a424`）
-- 2026-12-14 · README 的浅色 / 暗色两张卡片截图换成新版界面（工具栏在画布上方、节点带语义配色、卡片按图高收紧），中英两版的图片说明一起改。截图由 `qa/shot.mjs` 在真实 Chromium 里跑 `qa/harness/shell.html` 生成：同一张图的亮暗两张一次成对，省得两张图随着改版慢慢漂移。（`README.md`、`README.en.md`、`docs/screenshots/`）（—）
+- 2026-12-14 · README 的浅色 / 暗色两张卡片截图换成新版界面（工具栏在画布上方、节点带语义配色、卡片按图高收紧），中英两版的图片说明一起改。截图由 `qa/shot.mjs` 在真实 Chromium 里跑 `qa/harness/shell.html` 生成：同一张图的亮暗两张一次成对，省得两张图随着改版慢慢漂移。（`README.md`、`README.en.md`、`docs/screenshots/`）（`8834455`）
 
 ## 0.2.2 - 2026-11-14
 
