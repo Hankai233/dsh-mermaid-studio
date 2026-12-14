@@ -59,6 +59,7 @@ function makeCardFactory(created) {
     };
     created.push({ key: options.key, source: options.source });
     return {
+      displaySource: (source) => source,
       el: el,
       key: options.key,
       state: { phase: 'pending' },

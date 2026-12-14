@@ -5,16 +5,13 @@
  * node it does not own):
  *
  *   <div class="mms-card" data-mms-state data-view data-mms-key>
+ *     <div class="mms-float" role="toolbar">…</div>
  *     <div class="mms-vp"><div class="mms-stage">…svg…</div>…skeleton/error…</div>
- *     <div class="mms-float" role="toolbar">…</div>   ← bottom-right, on hover
  *     <div class="mms-status" aria-live="polite"></div>
  *   </div>
  *   <div class="md-code-block">…</div>
  *
- * No persistent toolbar: the control row is invisible until the pointer is over
- * the diagram (CSS :hover) or focus is inside it, so the diagram itself gets the
- * whole card. In source view there is no canvas to hover, so CSS turns the row
- * into a normal row above the code block.
+ * Keep the toolbar in document flow so it cannot obscure the diagram.
  *
  * Diagram/source is a `data-view` attribute on the card plus two CSS sibling
  * rules — no node is moved, so React's commit never removes a child from a
@@ -107,6 +104,180 @@
     return button;
   }
 
+  // Only reorient simple horizontal flowcharts. The fence stays untouched.
+  function verticalSource(source) {
+    if (/^[ \t]*(?:subgraph|direction)\b/im.test(source)) return source;
+    return source.replace(/^(\s*(?:%%[^\n]*\n\s*)*(?:flowchart|graph)[ \t]+)LR(?=\s|;|$)/i, '$1TD');
+  }
+
+  function preferVertical(width, size, current) {
+    return size.w > size.h * 2 && (width - 24) / size.w < (current ? 0.85 : 0.76);
+  }
+
+  // Only constant colors go into sanitized SVGs.
+  // Each tuple contains background, outline and label, in that order.
+  var flowColors = {
+    dark: {
+      input: ['#193655','#72adf8','#e0efff'], work: ['#123e35','#55c6a1','#d5f9ec'],
+      check: ['#372c55','#b29aee','#f0e9ff'], output: ['#48341e','#efb568','#fff0d5'],
+      end: ['#123b49','#59c5d9','#d3f8ff'], error: ['#4d262f','#f08798','#ffe3e7'],
+      aux: ['#2e3642','#9faec1','#ecf1fa']
+    },
+    light: {
+      input: ['#e7f1ff','#4076bb','#173f74'], work: ['#e0f6ed','#248366','#10533f'],
+      check: ['#f0ebff','#8060bd','#4f367d'], output: ['#fff1dc','#b66a16','#743c09'],
+      end: ['#def6fa','#227f92','#104e5e'], error: ['#ffeaed','#bf4d61','#852236'],
+      aux: ['#edf1f6','#6f7e92','#344359']
+    }
+  };
+
+  function flowRole(label, incoming, outgoing, decision, group) {
+    if (/失败|异常|错误|告警|警告|超时|拒绝|报错|\b(?:fail(?:ure|ed)?|error|warning|timeout|exception)\b/i.test(label)) return 'error';
+    if (/下一轮|下一阶段|起点|终点|结束|开始|完成$|\b(?:start|end|finish|next|done)\b/i.test(label)) return 'end';
+    if (/输出|汇总|总表|总结|报告|记录|保存|导出|结果|\b(?:output|report|save|export|summary|results?)\b/i.test(label)) return 'output';
+    if (/日志|辅助|依赖|注释|说明|\b(?:logs?|notes?|dependencies)\b/i.test(label)) return 'aux';
+    if (/判断|是否|检验|验证|校验|评估|评测|测试|分析|审核|评分|指标|\b(?:check|test|validate|validation|evaluate|analysis|review|score)\b/i.test(label)) return 'check';
+    if (/计划|输入|准备|配置|初始化|冻结|读取|加载|导入|\b(?:input|plan|prepare|config|setup|load|read|import)\b/i.test(label)) return 'input';
+    if (/训练|运行|执行|计算|处理|推理|提取|检查点|优化|转换|\b(?:train(?:ing)?|run|process|compute|inference|checkpoint|transform)\b/i.test(label)) return 'work';
+    if (decision || outgoing > 1) return 'check';
+    if (incoming > 1) return 'output';
+    if (incoming && !outgoing) return 'end';
+    if (!incoming && outgoing) return 'input';
+    return group || 'aux';
+  }
+
+  function flowHints(source) {
+    var custom = new Set(), classes = new Set(), groups = new Map(), stack = [];
+    var index = 0, colors = ['input','work','check','output','end'];
+    source.split(/[;\n]/).forEach(function (part) {
+      var line = part.trim(), m;
+      if (!line || line.startsWith('%%')) return;
+      if ((m = /^classDef\s+([^\s]+)/i.exec(line))) { m[1].split(',').forEach(function (c) { classes.add(c); }); return; }
+      if ((m = /^style\s+(\S+)/i.exec(line))) { custom.add(m[1]); return; }
+      if ((m = /^class\s+(.+?)\s+[^\s]+$/i.exec(line))) { m[1].split(/\s*,\s*/).forEach(function (id) { custom.add(id); }); return; }
+      if ((m = /^subgraph\s+([^\s\[]+)/i.exec(line))) {
+        var group = colors[index++ % colors.length];
+        stack.push(group); groups.set(m[1], group); return;
+      }
+      if (/^end\s*$/i.test(line)) { stack.pop(); return; }
+      if (!stack.length || /^direction\b/i.test(line)) return;
+      var ids = line.replace(/"[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|/g,' ').match(/[\p{L}\p{N}_]+/gu) || [];
+      ids.forEach(function (id) { if (!groups.has(id)) groups.set(id, stack[stack.length-1]); });
+    });
+    return {custom: custom, classes: classes, groups: groups};
+  }
+
+  function flowEndpoints(id, classes, ids) {
+    var a = /(?:^|\s)LS-([^\s]+)/.exec(classes), b = /(?:^|\s)LE-([^\s]+)/.exec(classes);
+    if (a && b) return [a[1], b[1]];
+    var match = /^L_(.+)_\d+$/.exec(id);
+    if (!match) return null;
+    var pair = match[1];
+    for (var i = pair.indexOf('_'); i >= 0; i = pair.indexOf('_', i + 1)) {
+      var left = pair.slice(0,i), right = pair.slice(i+1);
+      if (ids.has(left) && ids.has(right)) return [left,right];
+    }
+    return null;
+  }
+
+  /**
+   * mermaid prefixes every id it generates with the diagram id: `flowchart-A-1`
+   * for a node, `flowchart-sg1` for a cluster. The hints are keyed by the ids the
+   * author wrote, so the prefix has to come off before any lookup.
+   */
+  function bareId(id) {
+    return String(id || '').replace(/^flowchart-(.+)-\d+$/, '$1').replace(/^flowchart-(.+)$/, '$1');
+  }
+
+  /**
+   * Which colour family a cluster belongs to.
+   *
+   * The cluster's own id is the first guess, but mermaid does not promise that
+   * the prefix survives, so the second guess is the nodes it holds: a subgraph
+   * then colours itself the way its flow does, which is what reads best anyway.
+   */
+  function clusterGroup(candidates, hints) {
+    for (var i = 0; i < candidates.length; i += 1) {
+      var id = bareId(candidates[i]);
+      if (id && hints.groups.has(id)) return hints.groups.get(id);
+    }
+    return null;
+  }
+
+  function paintFlow(svg, source, dark) {
+    var palette = dark ? flowColors.dark : flowColors.light;
+    var hints = flowHints(source), nodes = new Map(), saved = new Map();
+    function set(el, key, value) {
+      if (!saved.has(el)) saved.set(el, el.getAttribute('style'));
+      el.style.setProperty(key, value);
+    }
+    function restore() {
+      saved.forEach(function (style, el) {
+        if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
+      });
+      saved.clear();
+    }
+    function authored(el, id) {
+      return hints.custom.has(id) || Array.from(el.classList).some(function (name) { return hints.classes.has(name); });
+    }
+    try {
+      svg.querySelectorAll('g.node').forEach(function (el) {
+        var id = bareId(el.id);
+        nodes.set(id, {el:el, incoming:0, outgoing:0});
+      });
+      var line = dark ? '#b6c6d9' : '#526782';
+      var customLinks = /(?:^|[;\n])\s*linkStyle\s/i.test(source);
+      svg.querySelectorAll('path.flowchart-link').forEach(function (path) {
+        var pair = flowEndpoints(path.id, path.getAttribute('class') || '', nodes);
+        if (pair && nodes.has(pair[0]) && nodes.has(pair[1])) {
+          nodes.get(pair[0]).outgoing++; nodes.get(pair[1]).incoming++;
+        }
+        if (!customLinks && !authored(path,path.id) && !path.style.stroke) set(path,'stroke',line);
+      });
+      if (!customLinks) svg.querySelectorAll('marker .arrowMarkerPath').forEach(function (path) {
+        if (!path.style.stroke) set(path,'stroke',line);
+        if (!path.style.fill && path.getAttribute('fill') !== 'none') set(path,'fill',line);
+      });
+      nodes.forEach(function (info, id) {
+        var el = info.el;
+        if (authored(el,id) || hints.classes.has('default') || el.querySelector('image, use, .icon-shape')) return;
+        var shape = el.querySelector(':scope > rect, :scope > circle, :scope > ellipse, :scope > polygon, :scope > path.label-container, :scope > g.label-container > rect, :scope > g.label-container > polygon');
+        if (!shape || shape.style.fill || shape.style.stroke || shape.getAttribute('fill') === 'none') return;
+        var label = el.querySelector('.nodeLabel, .label');
+        var diamond = shape.localName === 'polygon' && shape.points && shape.points.numberOfItems === 4;
+        var role = flowRole((label || el).textContent.trim(), info.incoming, info.outgoing, diamond, hints.groups.get(id));
+        var colors = palette[role];
+        set(shape,'fill',colors[0]); set(shape,'stroke',colors[1]); set(shape,'stroke-width','1.5px');
+        if (shape.localName === 'rect' && !parseFloat(shape.getAttribute('rx')) && !parseFloat(shape.getAttribute('ry'))) {
+          set(shape,'rx','7px'); set(shape,'ry','7px');
+        }
+        el.querySelectorAll('text,tspan,.nodeLabel,.label,foreignObject div,foreignObject span,foreignObject p').forEach(function (text) {
+          if (!text.style.color) set(text,'color',colors[2]);
+          if (!text.style.fill) set(text,'fill',colors[2]);
+          if (!text.style.fontWeight) set(text,'font-weight','500');
+        });
+      });
+      svg.querySelectorAll('g.cluster').forEach(function (el) {
+        var rect = el.querySelector(':scope > rect');
+        if (!rect) return;
+        var own = el.getAttribute('data-id') || el.id;
+        if (authored(el, bareId(own)) || hints.classes.has('default') || rect.style.fill || rect.style.stroke) return;
+        var candidates = [own];
+        el.querySelectorAll('g.node').forEach(function (node) { candidates.push(node.id); });
+        var colors = palette[clusterGroup(candidates, hints) || 'aux'];
+        set(rect,'fill',colors[1]); set(rect,'fill-opacity',dark ? '0.085' : '0.065');
+        set(rect,'stroke',colors[1]); set(rect,'stroke-opacity','0.55');
+        set(rect,'rx','10px'); set(rect,'ry','10px');
+      });
+    } catch (error) { restore(); throw error; }
+    return restore;
+  }
+
+  MMS.flowInternals = {
+    flowColors, flowRole, flowHints, flowEndpoints, bareId, clusterGroup,
+    verticalSource, preferVertical
+  };
+
   function createCard(app, fence) {
     var config = app.config;
     var stats = app.stats;
@@ -126,7 +297,7 @@
     root.setAttribute('data-mms-key', key.slice(0, 16));
     root.setAttribute('data-mms-state', 'pending');
     root.setAttribute('data-view', state.view);
-    root.setAttribute('role', 'img');
+    root.setAttribute('role', 'group');
     root.setAttribute('aria-label', 'Mermaid 图');
 
     var viewport = el('div', 'mms-vp');
@@ -164,13 +335,56 @@
     viewport.appendChild(skeleton);
     viewport.appendChild(errorBox);
 
-    // Floating controls: no persistent toolbar. The row appears when the pointer
-    // is over the diagram (CSS :hover) or when keyboard focus is inside it, and
-    // sits bottom-right over the canvas. In source view there is no canvas to
-    // hover, so the row becomes a normal row above the code block.
+    // Keep controls outside the canvas so the first node remains visible.
     var floatBar = el('div', 'mms-float');
     floatBar.setAttribute('role', 'toolbar');
     floatBar.setAttribute('aria-label', '图表工具');
+    var layoutButton = textButton('切换纵排', '切换纵排', function () {
+      state.manualLayout = true;
+      switchLayout(!state.vertical);
+    });
+    layoutButton.classList.add('mms-layout');
+    layoutButton.hidden = true;
+    floatBar.appendChild(layoutButton);
+    var colorsOn = true, undoColors = null;
+    var colorButton = textButton('自动配色', '切换本图的自动配色', function () {
+      colorsOn = !colorsOn;
+      updateColors(stage.firstElementChild);
+    });
+    colorButton.classList.add('mms-colors');
+    colorButton.hidden = true;
+    floatBar.appendChild(colorButton);
+    function updateColors(svg) {
+      if (undoColors) undoColors();
+      undoColors = null;
+      colorButton.hidden = !svg || !/^[ \t]*(?:flowchart|graph)\b/im.test(card.source) || !svg.querySelector('g.node');
+      if (colorButton.hidden) return;
+      if (colorsOn) {
+        try { undoColors = paintFlow(svg, card.source, app.theme() === 'dark'); }
+        catch (err) { colorsOn = false; flash('已保留原图配色'); }
+      }
+      colorButton.setAttribute('aria-pressed', String(colorsOn));
+      colorButton.textContent = colorsOn ? '自动配色 ✓' : '自动配色';
+      colorButton.title = colorsOn ? '关闭自动配色，恢复原图颜色' : '按节点含义和流程结构配色，保留手写样式';
+    }
+    function switchLayout(vertical) {
+      state.vertical = vertical;
+      layoutButton.disabled = true;
+      app.retry(card);
+    }
+    function considerLayout(width, content) {
+      if (state.phase !== 'ready' || state.manualLayout || !state.canRotate || layoutButton.disabled) return;
+      if (!state.vertical) state.originalSize = content;
+      var size = state.originalSize;
+      if (!size) return;
+      var vertical = preferVertical(width, size, state.vertical);
+      if (vertical === !!state.vertical) return;
+      var source = card.source;
+      requestAnimationFrame(function () {
+        if (!disposed && root.isConnected && card.source === source && !state.manualLayout &&
+            !layoutButton.disabled && state.phase === 'ready' && vertical !== !!state.vertical) switchLayout(vertical);
+      });
+    }
     if (state.rejectedDirectives) {
       var note = el('span', 'mms-float-note', '已忽略 init 指令');
       note.title = '源码里的 init 指令包含被禁止的配置键，已从源码中剥离';
@@ -208,13 +422,14 @@
     var status = el('div', 'mms-status');
     status.setAttribute('aria-live', 'polite');
 
-    root.appendChild(viewport);
     root.appendChild(floatBar);
+    root.appendChild(viewport);
     root.appendChild(status);
 
     var controller = MMS.createViewport({
       viewport: viewport,
       stage: stage,
+      onFit: considerLayout,
       onScale: function () {}
     });
 
@@ -261,8 +476,8 @@
       var box = viewport.getBoundingClientRect();
       // A remembered width lets the reserved box match the diagram's display
       // scale; without one the raw height is still better than nothing.
-      var scale = box.width && width ? Math.min(box.width / width, 1) : 1;
-      skeleton.style.height = Math.max(MMS.CONFIG.SKELETON_MIN_PX, Math.round(height * scale)) + 'px';
+      var reserved = MMS.inlineLayout(box.width || width || 640, {w: width || 1, h: height});
+      if (!stage.firstElementChild) viewport.style.height = Math.max(MMS.CONFIG.SKELETON_MIN_PX, reserved.height) + 'px';
     }
 
     function clearSkeletonSize() {
@@ -331,9 +546,16 @@
         state.sanitized = result;
         state.error = null;
         normalizeInjectedSize(result.svg);
+        undoColors = null;
+        updateColors(result.svg);
         rememberSize(result.svg);
         clearSkeletonSize();
         setPhase('ready');
+        layoutButton.disabled = false;
+        layoutButton.hidden = !state.canRotate;
+        layoutButton.textContent = state.vertical ? (state.manualLayout ? '恢复横排' : '自动纵排 · 恢复横排') : '切换纵排';
+        layoutButton.title = layoutButton.textContent;
+        layoutButton.setAttribute('aria-label', layoutButton.title);
         root.setAttribute('aria-label', (meta && meta.title) || 'Mermaid 图');
         viewButton.hidden = false;
         // One fit, in the frame after insertion: a second fit forced another
@@ -369,6 +591,18 @@
     }
 
     function showError(message, retryable, detail) {
+      if (state.vertical && !disposed) {
+        state.manualLayout = true;
+        state.vertical = false;
+        var failedSource = card.source;
+        requestAnimationFrame(function () {
+          if (!disposed && card.source === failedSource) {
+            flash('纵排失败，恢复原图');
+            app.retry(card);
+          }
+        });
+        return;
+      }
       state.error = { message: message, detail: detail || '' };
       state.retryable = retryable !== false;
       errorHead.textContent = message;
@@ -405,6 +639,16 @@
       key: key,
       source: fence.source,
       state: state,
+      displaySource: function (source) {
+        if (source !== card.source) {
+          state.vertical = state.manualLayout = false;
+          state.originalSize = null;
+          card.source = source;
+        }
+        var alternate = verticalSource(source);
+        state.canRotate = alternate !== source;
+        return state.vertical ? alternate : source;
+      },
       mount: function (block) {
         if (block && block.parentNode) block.parentNode.insertBefore(root, block);
       },
@@ -438,7 +682,7 @@
         return key;
       },
       getSource: function () {
-        return fence.source;
+        return card.source;
       },
       dispose: function () {
         if (disposed) return;

@@ -20,6 +20,42 @@
 
   var WHEEL_FACTOR = 0.0015;
 
+  /**
+   * Ceiling for an inline card, as a share of the window height.
+   *
+   * A rotated flowchart is taller than it is wide, so "fit the diagram height"
+   * alone can push the next message several screens down with no way back. Past
+   * this line the card keeps its scale, stops growing, and scrolls instead.
+   * No window (a unit test, a hidden tab before layout) means no ceiling.
+   */
+  function inlineCapHeight() {
+    var win = g && (g.innerHeight || (g.document && g.document.documentElement && g.document.documentElement.clientHeight));
+    if (!win || !isFinite(win) || win <= 0) return 0;
+    var config = MMS.CONFIG || {};
+    var ratio = config.INLINE_MAX_VH || 0.7;
+    var floor = config.INLINE_MIN_PX || 160;
+    return Math.max(floor, Math.round(win * ratio));
+  }
+
+  /**
+   * Height an inline card should occupy, and whether that height clips the图.
+   *
+   * `scrollHeight` is the full natural height: the caller keeps the scale and
+   * lets the viewport scroll through `scrollHeight`, rather than shrinking the
+   * diagram until the text is unreadable again. `cap` is a parameter so the
+   * arithmetic is testable without a window.
+   */
+  function inlineLayout(width, content, cap) {
+    var scale = Math.min(1, Math.max(1, width - 24) / content.w, 8160 / content.h);
+    var natural = Math.max(88, Math.ceil(content.h * scale) + 24);
+    var limit = cap === undefined ? inlineCapHeight() : cap;
+    if (!(limit > 0) || natural <= limit) {
+      return {scale: scale, height: natural, clipped: false, scrollHeight: natural};
+    }
+    return {scale: scale, height: Math.round(limit), clipped: true, scrollHeight: natural};
+  }
+  MMS.inlineLayout = inlineLayout;
+
   function createViewport(options) {
     var viewport = options.viewport;
     var stage = options.stage;
@@ -109,6 +145,44 @@
       write();
     }
 
+    /** The scroll content behind a clipped card: 1px wide, as tall as the图. */
+    var spacer = null;
+
+    /**
+     * Size the inline viewport, and give the browser something to scroll when
+     * the diagram does not fit.
+     *
+     * The stage is absolutely positioned and scaled by a transform, so it
+     * contributes no scrollable height of its own; a 1px spacer set to the full
+     * natural height is what turns `overflow-y:auto` into real scrolling instead
+     * of a clipped box with a scrollbar that can only move 24px.
+     */
+    function setInlineHeight(layout) {
+      var height = layout.height + 'px';
+      if (viewport.style.height !== height) viewport.style.height = height;
+      if (!layout.clipped) {
+        if (spacer) {
+          if (spacer.parentNode) spacer.parentNode.removeChild(spacer);
+          spacer = null;
+        }
+        if (viewport.getAttribute('data-clipped')) viewport.removeAttribute('data-clipped');
+        return;
+      }
+      var doc = g.document;
+      if (!spacer && doc) {
+        spacer = doc.createElement('div');
+        spacer.className = 'mms-vp-scroll';
+        spacer.setAttribute('aria-hidden', 'true');
+        viewport.insertBefore(spacer, viewport.firstChild);
+      }
+      var scrollPx = layout.scrollHeight + 'px';
+      if (spacer && spacer.style.height !== scrollPx) spacer.style.height = scrollPx;
+      if (viewport.getAttribute('data-clipped') !== '1') {
+        viewport.setAttribute('data-clipped', '1');
+        viewport.scrollTop = 0; // a new clipping starts at the first node, not mid-diagram
+      }
+    }
+
     function fit(mode) {
       var view = viewSize();
       var content = contentSize();
@@ -118,15 +192,25 @@
         return false; // 0-sized container: retry on the next ResizeObserver callback
       }
       var s;
+      var clipped = false;
       // "Fit" shrinks an oversized diagram and never blows a small one up: a
       // 90px-wide flowchart at full-card width would be 14x type. Users who want
       // it bigger zoom in.
-      if (mode === 'width') s = Math.min(1, view.w / content.w);
+      if (!alwaysZoom && content.w > 0 && content.h > 0) {
+        var layout = inlineLayout(view.w, content);
+        setInlineHeight(layout);
+        view.h = layout.height;
+        s = layout.scale;
+        clipped = layout.clipped;
+        if (options.onFit) options.onFit(view.w, content);
+      } else if (mode === 'width') s = Math.min(1, view.w / content.w);
       else s = Math.min(1, view.w / content.w, view.h / content.h);
       if (!isFinite(s) || s <= 0) return false;
       state.s = s;
       state.x = (view.w - content.w * s) / 2;
-      state.y = mode === 'width' ? Math.min(0, (view.h - content.h * s) / 2) : (view.h - content.h * s) / 2;
+      // A clipped card starts at the top: centring taller-than-view content
+      // would crop the first node, which is the node a reader looks for.
+      state.y = clipped ? 0 : (view.h - content.h * s) / 2;
       state.mode = mode;
       state.fitted = true;
       apply();
