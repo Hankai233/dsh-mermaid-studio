@@ -49,7 +49,7 @@
 | 2026-11-14 17:05 | 修复 | 清掉身份事故的残留：文档不再写错误身份的字面值、不再引用强推后作废的旧提交号，本机 reflog 与不可达对象一并清掉 | `a9edbfa` |
 | 2026-12-13 | 交互 | 卡片按图高展开，流程图支持自动纵排与可切换配色 | `141a424` |
 | 2026-12-14 | 修复 / 变更 | 子图配色不再一律灰；卡片高度封顶 70vh、超出改为卡片内纵向滚动；§6 补外部 PR 保留原作者的例外 | `141a424` |
-| 2026-12-14 | 修复 | P3 收尾：frontmatter 纵排、纵排失败后按钮复位、配色失败不再反复重试、删死代码 | — |
+| 2026-12-14 | 修复 | P3 收尾：frontmatter 纵排、纵排失败后按钮复位、配色失败不再反复重试、删死代码 | `7fbf737` |
 
 ## [未发布]
 
@@ -62,13 +62,13 @@
 - 2026-12-13 · `viewport.js` 按缩放后的图高设置卡片高度，`styles.js` 将工具栏移出画布，避免首尾节点被裁剪或遮挡。同步双语说明并补充布局、分类和对比度测试。
 - 2026-12-14 · **卡片高度封顶 70% 视口，超出部分改为卡片内纵向滚动。** 内联布局原先只有 8160px 兜底，一张纵排流程图能把卡片撑到比屏幕高好几倍；`overflow:hidden` 又连滚动条都没有，读者只能靠拖拽找首尾。现在 `inlineLayout()` 返回 `clipped` / `scrollHeight`，`fit()` 在裁切时把画布置顶、写一个 1px 占位元素撑出可滚动高度，纵向滚动交给原生。窗口高度读不到（无 DOM 的单元测试）时退回原行为，纯函数测试因此不需要浏览器。上限进 `CONFIG.INLINE_MAX_VH` / `INLINE_MIN_PX`。（`src/client/viewport.js`、`src/client/styles.js`、`src/client/config.js`、`README.md`、`README.en.md`）（`141a424`）
 
-- 2026-12-14 · **收掉工具栏常驻之后留下的死代码与隐式状态。** `.mms-card:hover .mms-float` 在工具栏改常驻后不再产生任何效果（`.mms-card > .mms-float` 那条已覆盖），删掉；基类 `.mms-float` 仍留给全屏 overlay 的浮条。`paintFlow` 里两处 `hints.classes.has('default')` 是死条件 —— `classes` 只装 `classDef` 名，没写 `classDef` 时不含 `'default'`，写了 `classDef default` 时 `authored()` 已经先拦下。`state` 补上 `vertical` / `manualLayout` / `canRotate` / `originalSize` 四个隐式字段，状态形状回到一处可读。`render.js` 的流程图字体栈提成 `FLOWCHART_FONT`，并写清它为什么不进缓存签名（签名看不到源码；`flowchart=…` 标记已经区分了输出，宿主换字体最多多渲一次）。（`src/client/card.js`、`src/client/styles.js`、`src/client/render.js`）（—）
+- 2026-12-14 · **收掉工具栏常驻之后留下的死代码与隐式状态。** `.mms-card:hover .mms-float` 在工具栏改常驻后不再产生任何效果（`.mms-card > .mms-float` 那条已覆盖），删掉；基类 `.mms-float` 仍留给全屏 overlay 的浮条。`paintFlow` 里两处 `hints.classes.has('default')` 是死条件 —— `classes` 只装 `classDef` 名，没写 `classDef` 时不含 `'default'`，写了 `classDef default` 时 `authored()` 已经先拦下。`state` 补上 `vertical` / `manualLayout` / `canRotate` / `originalSize` 四个隐式字段，状态形状回到一处可读。`render.js` 的流程图字体栈提成 `FLOWCHART_FONT`，并写清它为什么不进缓存签名（签名看不到源码；`flowchart=…` 标记已经区分了输出，宿主换字体最多多渲一次）。（`src/client/card.js`、`src/client/styles.js`、`src/client/render.js`）（`7fbf737`）
 
 ### 修复
 
 - 2026-11-14 · **清掉身份事故的残留，四处一起收。** ① 文档里不再写那个错误身份的字面值，只写清规则的成败：规则该记的是「不许用 `-c` 临时覆盖身份」，那个假地址留在文档里除了散布它没有任何作用。② `0.2.2` 的记录里引用了 4 个旧提交号：强推后它们已不在任何分支上，但 GitHub **仍能按 SHA 取到**（不可达对象不会立即回收），写进记录既指不到历史、又给那个错误身份多留一处入口 —— 改成描述换号这件事本身，不再指名旧号。③ 本机 reflog 与不可达对象仍留着那 4 个旧提交（`git log --reflog` 还查得到），已 `reflog expire --expire=now --all` + `gc --prune=now` 清掉，本机任何 git 视图都不会再显示那个作者。④ 需要留档的真实状态：那 4 个提交在 GitHub 上是**不可达但仍可取到**的对象，且被归到真实账号 `hanka`（显示名 Hanna Seweryn），所以仓库侧栏的 Contributors 仍会显示 2 个人 —— 默认分支、`/graphs/contributors`、`contributors` API 都只有 1 个（Hankai233）。客户端无法回收这些对象，彻底清除只能请 GitHub Support 处理（或等其内部 GC，不保证）。**教训**：`git fetch origin <sha>` 失败不代表对象在 GitHub 上不存在，那个判断是错的，正确做法是查 `repos/{owner}/{repo}/commits/{sha}`。（`AGENTS.md`、`docs/CHANGELOG.md`）（`a9edbfa`）
 - 2026-12-14 · **子图配色不再一律灰。** `paintFlow` 拿源码里的子图 id 去查簇的分组，但 mermaid 生成的簇 `id` 是 `<diagramId>-<子图id>`（节点那边早就剥了前缀，簇这边漏了），于是 `groups.get()` 恒不命中，所有簇都落到 `aux`，README 里「按分组配色」实际不成立；`style` / `class` 写在子图上同理不生效。新增 `bareId()` 统一剥前缀，簇查不到自己的 id 时退到「簇内节点」的语义；两条都用纯函数用例覆盖，不必起浏览器。（`src/client/card.js`、`test/adaptive-flow.test.mjs`）（`141a424`）
-- 2026-12-14 · **三处小修。** ① 带 YAML frontmatter 的 `LR` 流程图不再跳过纵排：`verticalSource()` 的正则没有 `m` 标志（它靠 `%%` 分组手工跳过注释行），frontmatter 挡在首行就永远匹配不到；改成先切掉 frontmatter 再改写正文，补了一条用例。② 切向纵排失败、`decide()` 命中负缓存时，`layoutButton` 会一直灰着 —— `disabled` 只在 `showSvg()` 复位，`showError()` 里补一次复位。③ 配色一旦抛错，此前每次注入都会重试并再闪一次「已保留原图配色」；现在用 `colorsBroken` 记住，只有用户再点一次按钮才重试。（`src/client/card.js`、`test/adaptive-flow.test.mjs`）（—）
+- 2026-12-14 · **三处小修。** ① 带 YAML frontmatter 的 `LR` 流程图不再跳过纵排：`verticalSource()` 的正则没有 `m` 标志（它靠 `%%` 分组手工跳过注释行），frontmatter 挡在首行就永远匹配不到；改成先切掉 frontmatter 再改写正文，补了一条用例。② 切向纵排失败、`decide()` 命中负缓存时，`layoutButton` 会一直灰着 —— `disabled` 只在 `showSvg()` 复位，`showError()` 里补一次复位。③ 配色一旦抛错，此前每次注入都会重试并再闪一次「已保留原图配色」；现在用 `colorsBroken` 记住，只有用户再点一次按钮才重试。（`src/client/card.js`、`test/adaptive-flow.test.mjs`）（`7fbf737`）
 
 ### 文档
 
