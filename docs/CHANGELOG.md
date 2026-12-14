@@ -52,6 +52,13 @@
 | 2026-12-14 | 修复 | P3 收尾：frontmatter 纵排、纵排失败后按钮复位、配色失败不再反复重试、删死代码 | `7fbf737` |
 | 2026-12-14 | 修复 | 配色阶段加的字重把长标签末字挤出框；重截 README 的浅色 / 暗色截图 | — |
 | 2026-12-14 | 发布 | 0.3.0 发到 npm（推送 tag `v0.3.0` 触发 GitHub Actions） | — |
+| 2026-12-14 | 发布 | 发布改为 npm Trusted Publishing（OIDC），不再依赖长期 `NPM_TOKEN` | — |
+
+## [未发布]
+
+### 变更
+
+- 2026-12-14 · **发布从长期 `NPM_TOKEN` 切到 npm Trusted Publishing（OIDC）。** 账号开了「发布需 2FA」后，仓库 secret 里那个 token 连试 5 次都是 `EOTP`（`This operation requires a one-time password`）；npm 登录时自己也提示「绕过 2FA 的 token 正在被限制用于直接发布」。workflow 改为 `id-token: write`、去掉 `NODE_AUTH_TOKEN` 与 setup-node 的 `registry-url`（留着一个 `_authToken=${NODE_AUTH_TOKEN}` 占位会让 npm 报错）、发布加 `--provenance`，并把 npm 升到支持 OIDC 的版本。npm 侧需在包的 Trusted publishers 里绑定 `Hankai233/dsh-mermaid-studio` + `npm-publish.yml`；绑定后 `NPM_TOKEN` secret 可以删掉。（`.github/workflows/npm-publish.yml`）（—）
 
 ## 0.3.0 - 2026-12-14
 

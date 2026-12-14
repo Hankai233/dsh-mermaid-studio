@@ -20,6 +20,9 @@ concurrency:
 
 permissions:
   contents: read
+  # npm Trusted Publishing: the runner exchanges this OIDC token for a
+  # short-lived publish credential, so no long-lived NPM_TOKEN is involved.
+  id-token: write
 
 jobs:
   publish:
@@ -32,8 +35,13 @@ jobs:
           # The package declares engines.node >= 22.19.0; 24 is what the local
           # build runs on.
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
           cache: npm
+        # No registry-url on purpose: it would write an .npmrc with
+        # `_authToken=${NODE_AUTH_TOKEN}`, and there is no such token any more.
+
+      - name: npm CLI that speaks Trusted Publishing
+        # Needs npm >= 11.5.1 for the OIDC exchange; the bundled one may be older.
+        run: npm install -g npm@latest
 
       - name: Install
         run: npm ci
@@ -66,11 +74,7 @@ jobs:
 
       - name: Publish
         if: github.event_name == 'push' || !inputs.dry-run
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public
-
-      # When this repo becomes public, add `--provenance` above plus
-      # `id-token: write` under permissions to publish a signed provenance
-      # statement. Provenance needs a public source repository, so it is left off
-      # while the repo is private.
+        # No NODE_AUTH_TOKEN on purpose: npm sees the GitHub OIDC token and
+        # exchanges it for a credential scoped to this package. Requires the npm
+        # package setting "Trusted publishing" to name this repo and workflow.
+        run: npm publish --access public --provenance
