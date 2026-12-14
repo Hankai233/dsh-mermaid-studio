@@ -104,10 +104,21 @@
     return button;
   }
 
-  // Only reorient simple horizontal flowcharts. The fence stays untouched.
+  /**
+   * Only reorient simple horizontal flowcharts. The fence stays untouched.
+   *
+   * mermaid 11 accepts a YAML frontmatter block before the diagram, so the header
+   * is not necessarily the first line: keep that block verbatim and rewrite only
+   * the body. Returning the original string when nothing changed keeps the
+   * caller's `alternate !== source` test honest.
+   */
   function verticalSource(source) {
-    if (/^[ \t]*(?:subgraph|direction)\b/im.test(source)) return source;
-    return source.replace(/^(\s*(?:%%[^\n]*\n\s*)*(?:flowchart|graph)[ \t]+)LR(?=\s|;|$)/i, '$1TD');
+    var head = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(source);
+    var prefix = head ? head[0] : '';
+    var body = source.slice(prefix.length);
+    if (/^[ \t]*(?:subgraph|direction)\b/im.test(body)) return source;
+    var next = body.replace(/^(\s*(?:%%[^\n]*\n\s*)*(?:flowchart|graph)[ \t]+)LR(?=\s|;|$)/i, '$1TD');
+    return next === body ? source : prefix + next;
   }
 
   function preferVertical(width, size, current) {
@@ -240,7 +251,7 @@
       });
       nodes.forEach(function (info, id) {
         var el = info.el;
-        if (authored(el,id) || hints.classes.has('default') || el.querySelector('image, use, .icon-shape')) return;
+        if (authored(el,id) || el.querySelector('image, use, .icon-shape')) return;
         var shape = el.querySelector(':scope > rect, :scope > circle, :scope > ellipse, :scope > polygon, :scope > path.label-container, :scope > g.label-container > rect, :scope > g.label-container > polygon');
         if (!shape || shape.style.fill || shape.style.stroke || shape.getAttribute('fill') === 'none') return;
         var label = el.querySelector('.nodeLabel, .label');
@@ -261,7 +272,7 @@
         var rect = el.querySelector(':scope > rect');
         if (!rect) return;
         var own = el.getAttribute('data-id') || el.id;
-        if (authored(el, bareId(own)) || hints.classes.has('default') || rect.style.fill || rect.style.stroke) return;
+        if (authored(el, bareId(own)) || rect.style.fill || rect.style.stroke) return;
         var candidates = [own];
         el.querySelectorAll('g.node').forEach(function (node) { candidates.push(node.id); });
         var colors = palette[clusterGroup(candidates, hints) || 'aux'];
@@ -290,7 +301,13 @@
       sanitized: null,
       error: null,
       retryable: true,
-      rejectedDirectives: !!fence.rejected
+      rejectedDirectives: !!fence.rejected,
+      // Written by displaySource() and the layout button; declared here so the
+      // state's shape is readable in one place instead of only where it is set.
+      vertical: false,
+      manualLayout: false,
+      canRotate: false,
+      originalSize: null
     };
 
     var root = el('div', 'mms-card');
@@ -346,9 +363,10 @@
     layoutButton.classList.add('mms-layout');
     layoutButton.hidden = true;
     floatBar.appendChild(layoutButton);
-    var colorsOn = true, undoColors = null;
+    var colorsOn = true, colorsBroken = false, undoColors = null;
     var colorButton = textButton('自动配色', '切换本图的自动配色', function () {
       colorsOn = !colorsOn;
+      colorsBroken = false; // an explicit click may retry what the auto pass gave up on
       updateColors(stage.firstElementChild);
     });
     colorButton.classList.add('mms-colors');
@@ -359,9 +377,9 @@
       undoColors = null;
       colorButton.hidden = !svg || !/^[ \t]*(?:flowchart|graph)\b/im.test(card.source) || !svg.querySelector('g.node');
       if (colorButton.hidden) return;
-      if (colorsOn) {
+      if (colorsOn && !colorsBroken) {
         try { undoColors = paintFlow(svg, card.source, app.theme() === 'dark'); }
-        catch (err) { colorsOn = false; flash('已保留原图配色'); }
+        catch (err) { colorsOn = false; colorsBroken = true; flash('已保留原图配色'); }
       }
       colorButton.setAttribute('aria-pressed', String(colorsOn));
       colorButton.textContent = colorsOn ? '自动配色 ✓' : '自动配色';
@@ -603,6 +621,9 @@
         });
         return;
       }
+      // A failed switch (negative cache, dead source) must not leave the toggle
+      // disabled forever: showSvg() is the only other place that re-enables it.
+      layoutButton.disabled = false;
       state.error = { message: message, detail: detail || '' };
       state.retryable = retryable !== false;
       errorHead.textContent = message;

@@ -28,6 +28,10 @@ test('LR layout has hysteresis and only changes a simple flowchart header', () =
   assert(preferVertical(1290, wide, true));
   assert(!preferVertical(1290, wide, false));
   assert.equal(verticalSource('%% note\ngraph LR;A-->B'), '%% note\ngraph TD;A-->B');
+  // mermaid 11 allows a YAML frontmatter block before the diagram: it is kept
+  // verbatim and only the body is rewritten.
+  assert.equal(verticalSource('---\ntitle: 实验\n---\nflowchart LR\n A-->B'), '---\ntitle: 实验\n---\nflowchart TD\n A-->B');
+  assert.equal(verticalSource('---\ntitle: 实验\n---\nflowchart TD\n A-->B'), '---\ntitle: 实验\n---\nflowchart TD\n A-->B');
   for (const source of ['flowchart TD\nA-->B', 'sequenceDiagram\nA->>B: LR', 'flowchart LR\n subgraph A\n end']) {
     assert.equal(verticalSource(source), source);
   }

@@ -33,9 +33,11 @@
     /* Past the height ceiling the card keeps its scale and scrolls instead of growing. */
     '.mms-vp[data-clipped="1"]{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}',
     '.mms-vp-scroll{width:1px;height:0;pointer-events:none}',
-    /* Floating controls: hidden until the pointer is over the diagram (or focus is inside it), bottom-right. pointer-events stay off while hidden so the row never swallows a drag. */
+    /* Base row: absolutely positioned and hidden. The fullscreen overlay reuses
+       this class for its own floating bar and reveals it through [data-mms-overlay]
+       rules below; a card's toolbar is the static `.mms-card >` variant, so nothing
+       here needs a :hover path. */
     '.mms-float{position:absolute;right:10px;top:10px;z-index:6;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;border:1px solid var(--mms-border);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));backdrop-filter:blur(6px);box-shadow:var(--dsw-shadow-lv2,0 6px 18px rgba(0,0,0,.18));opacity:0;transform:translateY(-4px);pointer-events:none;transition:opacity .12s ease,transform .12s ease}',
-    '.mms-card:hover .mms-float,.mms-float:focus-within{opacity:1;transform:none;pointer-events:auto}',
     '.mms-card > .mms-float{position:static;opacity:1;pointer-events:auto;transform:none;justify-content:flex-end;flex-wrap:wrap;padding:4px 8px;border:0;border-bottom:1px solid var(--mms-border);border-radius:0;box-shadow:none;background:transparent}',
     '.mms-float .mms-btn{width:28px;height:28px;padding:0;min-width:0;display:inline-flex;align-items:center;justify-content:center}',
     '.mms-float .mms-layout{width:auto;padding:0 8px;font-size:12px;color:var(--mms-accent);margin-right:auto}',

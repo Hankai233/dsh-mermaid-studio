@@ -14,6 +14,16 @@
   var MMS = g.__MMS__ || (g.__MMS__ = {});
 
   /**
+   * Flowcharts are text-heavy, so they always render with a CJK-capable UI stack
+   * instead of whatever the host passes in.
+   *
+   * The cache signature cannot see the source, so it cannot fold this override
+   * in; its constant `flowchart=…` marker already separates flowchart output from
+   * plain-theme output, and a host font change costs one redundant render at worst.
+   */
+  var FLOWCHART_FONT = '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif';
+
+  /**
    * Base config. `theme` and `fontFamily` are per-call.
    *
    * `htmlLabels` is deliberately absent: it stays at the engine default
@@ -148,9 +158,7 @@
       var fontFamily = job.fontFamily || 'ui-monospace, SFMono-Regular, Menlo, monospace';
       var renderId = job.renderId || nextRenderId(job.uid);
       try {
-        if (/^[ \t]*(?:flowchart|graph)\b/im.test(job.source)) {
-          fontFamily = '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif';
-        }
+        if (/^[ \t]*(?:flowchart|graph)\b/im.test(job.source)) fontFamily = FLOWCHART_FONT;
         engine.initialize(baseConfig(job.theme, fontFamily));
         return Promise.resolve(engine.render(renderId, job.source)).then(
           function (result) {
