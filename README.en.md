@@ -21,7 +21,7 @@ English | [中文](README.md)
 - **Gestures**: Ctrl/⌘ + wheel zooms around the pointer, drag pans, double-click toggles between fit and 1:1.
 - **Layout**: Cards fit the diagram height, capped at 70% of the viewport with vertical scrolling past that, and keep controls above the canvas. Wide, simple LR flowcharts switch to vertical automatically. Use the toolbar button to switch between vertical (`切换纵排`) and horizontal (`恢复横排`); the source stays intact. Both the card and the fullscreen view have the switch, and they share one state.
 - **Automatic colors**: Flowcharts use English and Chinese labels, connections and groups to select light or dark theme colors. Authored styles take priority. The `自动配色` button toggles colors for the current diagram, and the same switch appears in fullscreen.
-- **Fullscreen**: a CSS overlay, not the system F11. Esc closes it and focus returns to the trigger; the zoom percentage is editable. The fullscreen toolbar also switches layout and automatic colors. See below for the controls and their states.
+- **Fullscreen**: a CSS overlay, not the system F11. It fills the entire window below the host title bar, with no outer backdrop, border or rounded corners, and the canvas refits and re-centres as the window resizes. Esc closes it and focus returns to the trigger; the zoom percentage is editable. The floating toolbar also switches layout and automatic colors and keeps zoom, export and exit controls. See below for the controls and their states.
 - **Export**: SVG only, serialised from the filtered tree.
 - **Theme**: always follows the host's light/dark mode, with separate cache entries for each.
 
@@ -43,7 +43,7 @@ Changes made in fullscreen also apply to the card. After you exit fullscreen, th
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/source-view.png" alt="Source view"><br><sub><code>&lt;/&gt;</code> shows the source; the control row stays above the code block</sub></td>
-    <td align="center"><img src="docs/screenshots/fullscreen.png" alt="Fullscreen horizontal layout with automatic colors on"><br><sub>Fullscreen, horizontal layout: use the left buttons to switch to vertical or toggle automatic colors; zoom, export and exit stay on the right</sub></td>
+    <td align="center"><img src="docs/screenshots/fullscreen.png" alt="Fullscreen horizontal layout with automatic colors on"><br><sub>Fullscreen, horizontal layout: the overlay fills the window below the title bar; use the left buttons to switch to vertical or toggle automatic colors; zoom, export and exit stay on the right</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/fullscreen-vertical.png" alt="Fullscreen vertical layout with automatic colors on"><br><sub>Click <code>切换纵排</code> in fullscreen: the diagram is laid out vertically and refitted, and the button becomes <code>恢复横排</code></sub></td>
@@ -123,12 +123,14 @@ npm run build
 npm test
 ```
 
-`npm test` currently runs 102 tests, all passing. They cover fence detection and directive stripping, caching and keys, SVG sanitising, the render queue and breaker, adaptive height, semantic palette contrast, viewport dragging, and the fullscreen controls. Regressions for the new fullscreen switches live in [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs):
+`npm test` currently runs 104 tests, all passing. They cover fence detection and directive stripping, caching and keys, SVG sanitising, the render queue and breaker, adaptive height, semantic palette contrast, viewport dragging, and the fullscreen controls and layout. Fullscreen regressions live in [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs) and [`test/fullscreen-layout.test.mjs`](test/fullscreen-layout.test.mjs):
 
 - The fullscreen toolbar has the same layout and color buttons as the card. Clicking them invokes the card's actions, and their text, disabled state and visibility follow the card.
 - After a layout change re-renders, fullscreen replaces the SVG and fits the page again. A color toggle refreshes the displayed SVG without refitting.
 - While the card is pending or in error, the color button stays in sync with the displayed SVG. Disposing the card clears the subscription and closes fullscreen.
 - The Tab focus loop skips hidden or disabled buttons.
+- The fullscreen overlay is fixed to the viewport; on Windows outside native fullscreen it starts below `--dsh-windows-titlebar-height`, macOS keeps `--dsh-frame-top-clearance` clear unless in native fullscreen, and native fullscreen has no top gap.
+- The shell and canvas are 100% wide and tall with zero border and radius. The old 92vw/88vh centred modal and blurred backdrop are gone, while the floating toolbar stays at the top-right of the canvas with pointer and focus access.
 
 These tests do not launch a browser. Real clicks, layout reflow and light/dark screenshots are checked with a local Chromium probe on the development machine; the screenshots are shown above.
 

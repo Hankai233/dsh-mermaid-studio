@@ -21,7 +21,7 @@ DeepSeek Harness 插件：对话里的 mermaid 围栏直接渲染成图。图能
 - **交互**：Ctrl/⌘ + 滚轮以指针为锚点缩放，拖拽平移，双击在适应窗口与 1:1 之间切换。
 - **布局**：卡片随图高展开，最高 70% 视口高度，更长的图在卡片内纵向滚动；工具栏位于图上方。简单的横向（LR）流程图过宽时自动纵排，也可用工具栏在纵排与横排之间切换，源码保持原样。卡片和全屏都能操作，两处共用同一份状态。
 - **自动配色**：根据中英文节点名称、连接和分组选择深浅主题颜色。保留手写样式，点「自动配色」可关闭当前图的配色，再点恢复；卡片和全屏共用同一个开关。
-- **全屏**：CSS overlay，不占系统 F11。Esc 关闭，焦点回到原来的按钮，缩放百分比可以直接输入。全屏工具栏同样能切换纵排/横排与自动配色，详见下方说明。
+- **全屏**：CSS overlay，不占系统 F11。浮层铺满标题栏以下的整个窗口，没有外圈遮罩、边框或圆角；画布随窗口尺寸重新适应并居中。Esc 关闭，焦点回到原来的按钮，缩放百分比可以直接输入。悬浮工具栏同样能切换纵排/横排与自动配色，并保留缩放、导出和退出按钮，详见下方说明。
 - **导出**：只导出 SVG，序列化的是过滤之后的那棵 SVG 树。
 - **主题**：跟随 DSH 的深浅色，亮暗两套各自缓存。
 
@@ -43,7 +43,7 @@ DeepSeek Harness 插件：对话里的 mermaid 围栏直接渲染成图。图能
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/source-view.png" alt="源码视图"><br><sub>点 <code>&lt;/&gt;</code> 回到源码，控件行停在代码块上方</sub></td>
-    <td align="center"><img src="docs/screenshots/fullscreen.png" alt="全屏横排，自动配色开启"><br><sub>全屏（横排）：左侧可直接切换纵排与自动配色，右侧可缩放、导出和退出</sub></td>
+    <td align="center"><img src="docs/screenshots/fullscreen.png" alt="全屏横排，自动配色开启"><br><sub>全屏（横排）：浮层从标题栏下沿铺满窗口，左侧可切换纵排与自动配色，右侧可缩放、导出和退出</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/fullscreen-vertical.png" alt="全屏纵排，自动配色开启"><br><sub>全屏点「切换纵排」：重排为纵排并重新适应画布，按钮变为「恢复横排」</sub></td>
@@ -122,12 +122,14 @@ npm run build
 npm test
 ```
 
-当前 `npm test` 共 102 条，全部通过。用例覆盖围栏识别与治理键剥离、缓存与 key、SVG 安全过滤、渲染队列与熔断、自适应高度、语义配色对比度、视口拖拽，以及全屏控件。与全屏新增开关直接相关的回归在 [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs)：
+当前 `npm test` 共 104 条，全部通过。用例覆盖围栏识别与治理键剥离、缓存与 key、SVG 安全过滤、渲染队列与熔断、自适应高度、语义配色对比度、视口拖拽，以及全屏控件与布局。全屏回归在 [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs) 和 [`test/fullscreen-layout.test.mjs`](test/fullscreen-layout.test.mjs)：
 
 - 全屏工具栏包含与卡片同款的纵排 / 配色按钮，点击时调用卡片同一套动作，并按卡片状态更新文字、禁用和隐藏。
 - 方向切换重排后，全屏替换为最新 SVG 并重新适应页面；配色切换更新当前显示的 SVG，但不触发重新适应。
 - 卡片处于 pending / error 时，配色按钮与画面仍保持同步；销毁卡片会清理订阅并关闭全屏。
 - Tab 焦点循环跳过隐藏或禁用的按钮。
+- 全屏浮层固定铺满视口；Windows 非原生全屏时从 `--dsh-windows-titlebar-height` 下沿开始，macOS 非全屏保留 `--dsh-frame-top-clearance` 的顶部安全区，原生全屏不再留空。
+- 外壳与画布宽高均为 100%，零边框、零圆角；旧的 92vw/88vh 居中模态与模糊遮罩不再存在，悬浮工具栏仍位于画布右上方且可接收指针与焦点。
 
 这些用例不启动浏览器。实际点击、布局重排与明暗主题截图由开发机的本地 Chromium 探针验证，截图见上方效果预览。
 

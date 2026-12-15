@@ -84,10 +84,15 @@
     '.mms-status{position:absolute;left:8px;bottom:6px;font:var(--dsw-font-xxxs-11,11px/1.4 inherit);color:var(--mms-label-2);pointer-events:none;opacity:0;transition:opacity .15s}',
     '.mms-status[data-on="1"]{opacity:1}',
 
-    /* fullscreen overlay */
-    '[data-mms-overlay]{position:fixed;inset:0;z-index:2147483000;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.62));display:flex;align-items:center;justify-content:center;backdrop-filter:blur(2px)}',
-    '[data-mms-overlay] .mms-shell{position:relative;display:flex;flex-direction:column;width:92vw;height:88vh;border:1px solid var(--mms-border,#333);border-radius:12px;background:var(--dsw-alias-bg-base,#fff);overflow:hidden}',
-    '[data-mms-overlay] .mms-vp{flex:1;height:auto;cursor:grab}',
+    /* fullscreen overlay — edge-to-edge below the host's window chrome, never a
+       floating modal. DSH exposes the Windows caption height so the overlay can
+       start beneath it; native fullscreen hides that chrome and drops to the
+       top edge. macOS keeps its hidden-inset traffic-light strip clear. */
+    '[data-mms-overlay]{--mms-border:var(--dsw-alias-border-l1,rgba(127,127,127,.28));--mms-bg:var(--dsw-alias-bg-base,#fff);--mms-bg-2:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.12));--mms-label:var(--dsw-alias-label-primary,inherit);--mms-label-2:var(--dsw-alias-label-secondary,#8a8f98);--mms-accent:var(--dsw-alias-state-business-primary,#4d93f8);position:fixed;inset:0;z-index:2147483000;background:var(--mms-bg);display:flex}',
+    'html[data-windows-titlebar]:not([data-fullscreen]) [data-mms-overlay]{top:var(--dsh-windows-titlebar-height,40px)}',
+    'html[data-platform=darwin]:not([data-fullscreen]) [data-mms-overlay]{top:var(--dsh-frame-top-clearance,48px)}',
+    '[data-mms-overlay] .mms-shell{position:relative;display:flex;flex-direction:column;flex:1 1 auto;width:100%;height:100%;min-width:0;min-height:0;border:0;border-radius:0;background:var(--mms-bg);overflow:hidden}',
+    '[data-mms-overlay] .mms-vp{flex:1 1 auto;height:auto;min-height:0;background:var(--mms-bg);cursor:grab}',
     '[data-mms-overlay] .mms-float{right:16px;top:16px}',
     '[data-mms-overlay][data-row="on"] .mms-float,[data-mms-overlay] .mms-float:focus-within{opacity:1;transform:none;pointer-events:auto}',
     '.mms-float-scale{box-sizing:border-box;width:52px;height:24px;padding:0 4px;border:1px solid transparent;border-radius:6px;background:transparent;font:var(--dsw-font-xxxs-11,11px/1.4 ui-monospace,monospace);color:var(--mms-label-2);text-align:center;font-variant-numeric:tabular-nums;appearance:none}',

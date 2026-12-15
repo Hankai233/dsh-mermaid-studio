@@ -116,10 +116,10 @@
       return button;
     }
 
-    // In fullscreen the whole screen is the diagram, so "hover over the diagram"
-    // would mean "always visible". Instead the row wakes on pointer movement and
-    // fades after a moment of stillness, which keeps the canvas clear but brings
-    // the controls back the instant the user reaches for them.
+    // In fullscreen the canvas below the titlebar is the diagram, so "hover over
+    // the diagram" would mean "always visible". Instead the row wakes on pointer
+    // movement and fades after a moment of stillness, which keeps the canvas clear
+    // but brings the controls back the instant the user reaches for them.
     var rowTimer = null;
     function wakeRow() {
       if (!overlay) return;
