@@ -306,7 +306,9 @@
       vertical: false,
       manualLayout: false,
       canRotate: false,
-      originalSize: null
+      originalSize: null,
+      colorsOn: true,
+      colorsBroken: false
     };
 
     var root = el('div', 'mms-card');
@@ -355,38 +357,64 @@
     var floatBar = el('div', 'mms-float');
     floatBar.setAttribute('role', 'toolbar');
     floatBar.setAttribute('aria-label', '图表工具');
+    // The fullscreen overlay mirrors these controls and calls the same actions.
+    var controlListeners = [];
+    function notifyControls(reason) {
+      var listeners = controlListeners.slice();
+      for (var i = 0; i < listeners.length; i += 1) {
+        try {
+          listeners[i](reason);
+        } catch (error) {
+          if (stats) stats.error('card listener: ' + ((error && error.message) || error));
+        }
+      }
+    }
+
     var layoutButton = textButton('切换纵排', '切换纵排', function () {
-      state.manualLayout = true;
-      switchLayout(!state.vertical);
+      toggleLayout();
     });
     layoutButton.classList.add('mms-layout');
     layoutButton.hidden = true;
     floatBar.appendChild(layoutButton);
-    var colorsOn = true, colorsBroken = false, undoColors = null;
+    var undoColors = null;
     var colorButton = textButton('自动配色', '切换本图的自动配色', function () {
-      colorsOn = !colorsOn;
-      colorsBroken = false; // an explicit click may retry what the auto pass gave up on
-      updateColors(stage.firstElementChild);
+      toggleColors();
     });
     colorButton.classList.add('mms-colors');
     colorButton.hidden = true;
     floatBar.appendChild(colorButton);
+    function toggleLayout() {
+      if (layoutButton.hidden || layoutButton.disabled) return false;
+      state.manualLayout = true;
+      switchLayout(!state.vertical);
+      return true;
+    }
+    function toggleColors() {
+      if (colorButton.hidden) return false;
+      state.colorsOn = !state.colorsOn;
+      state.colorsBroken = false; // an explicit click may retry what the auto pass gave up on
+      updateColors(stage.firstElementChild);
+      notifyControls('colors');
+      return true;
+    }
     function updateColors(svg) {
       if (undoColors) undoColors();
       undoColors = null;
       colorButton.hidden = !svg || !/^[ \t]*(?:flowchart|graph)\b/im.test(card.source) || !svg.querySelector('g.node');
       if (colorButton.hidden) return;
-      if (colorsOn && !colorsBroken) {
+      if (state.colorsOn && !state.colorsBroken) {
         try { undoColors = paintFlow(svg, card.source, app.theme() === 'dark'); }
-        catch (err) { colorsOn = false; colorsBroken = true; flash('已保留原图配色'); }
+        catch (err) { state.colorsOn = false; state.colorsBroken = true; flash('已保留原图配色'); }
       }
-      colorButton.setAttribute('aria-pressed', String(colorsOn));
-      colorButton.textContent = colorsOn ? '自动配色 ✓' : '自动配色';
-      colorButton.title = colorsOn ? '关闭自动配色，恢复原图颜色' : '按节点含义和流程结构配色，保留手写样式';
+      colorButton.setAttribute('aria-pressed', String(state.colorsOn));
+      colorButton.textContent = state.colorsOn ? '自动配色 ✓' : '自动配色';
+      colorButton.title = state.colorsOn ? '关闭自动配色，恢复原图颜色' : '按节点含义和流程结构配色，保留手写样式';
+      colorButton.setAttribute('aria-label', colorButton.title);
     }
     function switchLayout(vertical) {
       state.vertical = vertical;
       layoutButton.disabled = true;
+      notifyControls('controls');
       app.retry(card);
     }
     function considerLayout(width, content) {
@@ -582,6 +610,7 @@
           controller.fitWidth();
         });
         if (meta && meta.clamped) flash('图过大，已按比例缩放');
+        notifyControls('ready');
         return true;
       } catch (error) {
         if (error && error.name === 'SanitizeError') {
@@ -633,6 +662,7 @@
       clearSkeletonSize();
       if (stats) stats.error(message);
       stats.publish();
+      notifyControls('error');
     }
 
     function showOverLong() {
@@ -693,6 +723,36 @@
       getSvg: function () {
         return state.phase === 'ready' ? stage.firstElementChild : null;
       },
+      /** The tree currently on screen, even while a replacement is pending. */
+      getDisplayedSvg: function () {
+        return stage.firstElementChild || null;
+      },
+      getControls: function () {
+        return {
+          colors: {
+            hidden: !!colorButton.hidden,
+            pressed: state.colorsOn,
+            label: colorButton.textContent,
+            title: colorButton.title
+          },
+          layout: {
+            hidden: !!layoutButton.hidden,
+            disabled: !!layoutButton.disabled,
+            label: layoutButton.textContent,
+            title: layoutButton.title
+          }
+        };
+      },
+      toggleColors: toggleColors,
+      toggleLayout: toggleLayout,
+      subscribe: function (listener) {
+        if (typeof listener !== 'function') return function () {};
+        controlListeners.push(listener);
+        return function () {
+          var at = controlListeners.indexOf(listener);
+          if (at >= 0) controlListeners.splice(at, 1);
+        };
+      },
       /** Already-sanitized serialization of the injected tree (§8.1). */
       serialize: function () {
         var svg = stage.firstElementChild;
@@ -707,6 +767,8 @@
       dispose: function () {
         if (disposed) return;
         disposed = true;
+        notifyControls('dispose');
+        controlListeners.length = 0;
         if (statusTimer) clearTimeout(statusTimer);
         controller.dispose();
         if (root.parentNode) root.parentNode.removeChild(root);

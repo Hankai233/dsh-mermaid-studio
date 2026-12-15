@@ -53,8 +53,13 @@
 | 2026-12-14 | 修复 | 配色阶段加的字重把长标签末字挤出框；重截 README 的浅色 / 暗色截图 | — |
 | 2026-12-14 | 发布 | 0.3.0 发到 npm（`workflow_dispatch` @ main `e42717d`，Trusted Publishing + provenance；tag `v0.3.0` 仍指 8834455） | `e42717d` |
 | 2026-12-14 | 发布 | 发布改为 npm Trusted Publishing（OIDC），不再依赖长期 `NPM_TOKEN` | `d5364e6` |
+| 2026-12-15 | 交互 | 全屏工具栏补齐自动配色与纵排/横排切换，和卡片共用状态与动作 | — |
 
 ## [未发布]
+
+### 新增
+
+- 2026-12-15 · **全屏视图也能切换自动配色与纵排/横排。** 全屏工具栏复用卡片的 `mms-layout` / `mms-colors` 按钮，直接调用卡片同一套切换动作并订阅其状态；方向切换重排后，全屏替换为最新 SVG 并重新适应页面，配色切换不触发重新适应，退出全屏后卡片保持相同方向和配色。非流程图仍隐藏配色按钮，不能旋转的图仍隐藏方向按钮；Tab 焦点循环跳过隐藏或禁用控件，配色刷新读取卡片当前显示的 SVG，卡片 pending/error 时标签与画面也不脱节。新增 `test/fullscreen-controls.test.mjs` 钉住按钮状态、SVG 刷新、焦点循环与销毁清理，README 同步补充全屏能力。（`src/client/card.js`、`src/client/viewer.js`、`test/fullscreen-controls.test.mjs`、`README.md`、`README.en.md`、`docs/screenshots/fullscreen.png`）
 
 ### 变更
 

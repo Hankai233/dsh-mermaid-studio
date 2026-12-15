@@ -20,9 +20,14 @@
     var controller = null;
     var previousOverflow = null;
     var previousFocus = null;
+    var stopCard = null;
 
     function close() {
       if (!overlay) return;
+      if (stopCard) {
+        stopCard();
+        stopCard = null;
+      }
       if (controller) controller.dispose();
       controller = null;
       overlay.removeEventListener('pointermove', wakeRow);
@@ -55,7 +60,11 @@
         return;
       }
       if (event.key !== 'Tab' || !overlay) return;
-      var focusables = overlay.querySelectorAll('button,[tabindex="0"]');
+      var candidates = overlay.querySelectorAll('button,[tabindex="0"]');
+      var focusables = [];
+      for (var i = 0; i < candidates.length; i += 1) {
+        if (!candidates[i].hidden && !candidates[i].disabled) focusables.push(candidates[i]);
+      }
       if (!focusables.length) return;
       var first = focusables[0];
       var last = focusables[focusables.length - 1];
@@ -84,6 +93,21 @@
       button.title = title;
       button.setAttribute('aria-label', title);
       if (MMS.icons) button.appendChild(MMS.icons.build(MMS.icons.paths[kind]));
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        action(event);
+      });
+      return button;
+    }
+
+    function textControl(className, label, title, action) {
+      var button = g.document.createElement('button');
+      button.type = 'button';
+      button.className = 'mms-btn ' + className;
+      button.textContent = label;
+      button.title = title;
+      button.setAttribute('aria-label', title);
       button.addEventListener('click', function (event) {
         event.preventDefault();
         event.stopPropagation();
@@ -135,6 +159,16 @@
       bar.className = 'mms-float';
       bar.setAttribute('role', 'toolbar');
       bar.setAttribute('aria-label', '全屏图表工具');
+      var layoutButton = textControl('mms-layout', '切换纵排', '切换纵排', function () {
+        if (card.toggleLayout) card.toggleLayout();
+      });
+      var colorButton = textControl('mms-colors', '自动配色', '切换本图的自动配色', function () {
+        if (card.toggleColors) card.toggleColors();
+      });
+      layoutButton.hidden = true;
+      colorButton.hidden = true;
+      bar.appendChild(layoutButton);
+      bar.appendChild(colorButton);
       var currentScale = 1;
       var scaleInput = doc.createElement('input');
       scaleInput.type = 'text';
@@ -154,6 +188,54 @@
       var svg = card.getSvg().cloneNode(true);
       stage.appendChild(svg);
       viewport.appendChild(stage);
+
+      function syncControls() {
+        var controls = card.getControls && card.getControls();
+        if (!controls) {
+          layoutButton.hidden = true;
+          colorButton.hidden = true;
+          return;
+        }
+        var layout = controls.layout;
+        var colors = controls.colors;
+        layoutButton.hidden = !!layout.hidden;
+        layoutButton.disabled = !!layout.disabled;
+        layoutButton.textContent = layout.label;
+        layoutButton.title = layout.title;
+        layoutButton.setAttribute('aria-label', layout.title);
+        colorButton.hidden = !!colors.hidden;
+        colorButton.setAttribute('aria-pressed', String(!!colors.pressed));
+        colorButton.textContent = colors.label;
+        colorButton.title = colors.title;
+        colorButton.setAttribute('aria-label', colors.title);
+      }
+
+      function refreshSvg(refit) {
+        var source = card.getDisplayedSvg ? card.getDisplayedSvg() : card.getSvg();
+        if (!source) return;
+        var next = source.cloneNode(true);
+        if (stage.firstElementChild) stage.replaceChild(next, stage.firstElementChild);
+        else stage.appendChild(next);
+        if (!refit) return;
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(function () {
+            if (controller && overlay) controller.fitPage();
+          });
+        } else if (controller) {
+          controller.fitPage();
+        }
+      }
+
+      function onCardUpdate(reason) {
+        if (!overlay) return;
+        if (reason === 'dispose') {
+          close();
+          return;
+        }
+        syncControls();
+        if (reason === 'ready') refreshSvg(true);
+        else if (reason === 'colors') refreshSvg(false);
+      }
 
       function showScale(scale) {
         currentScale = scale;
@@ -220,6 +302,8 @@
       controller.fitPage();
 
       overlay.addEventListener('pointermove', wakeRow);
+      syncControls();
+      stopCard = typeof card.subscribe === 'function' ? card.subscribe(onCardUpdate) : null;
       wakeRow();
       doc.addEventListener('keydown', onKeyDown, true);
       doc.addEventListener('focusin', onFocusIn, true);
