@@ -19,11 +19,20 @@ English | [中文](README.md)
 - **Rendering**: mermaid 11.17.2 is bundled, no network. Renders run one at a time with a 15 s timeout and a breaker after two consecutive timeouts, so one bad diagram cannot hold up the rest.
 - **Cache**: memory plus IndexedDB. A hit is injected directly with no flash, and survives reloads and restarts.
 - **Gestures**: Ctrl/⌘ + wheel zooms around the pointer, drag pans, double-click toggles between fit and 1:1.
-- **Layout**: Cards fit the diagram height, capped at 70% of the viewport with vertical scrolling past that, and keep controls above the canvas. Wide, simple LR flowcharts can switch to vertical layout automatically. Restore the original orientation from the toolbar. The source stays intact.
-- **Automatic colors**: Flowcharts use English and Chinese labels, connections and groups to select light or dark theme colors. Authored styles take priority. Toggle colors per diagram in the toolbar.
-- **Fullscreen**: a CSS overlay, not the system F11. Esc closes it and focus returns to the trigger; the zoom percentage is editable. The toolbar also carries the auto-colour and vertical/horizontal switches, and changes stay in sync with the card when you exit.
+- **Layout**: Cards fit the diagram height, capped at 70% of the viewport with vertical scrolling past that, and keep controls above the canvas. Wide, simple LR flowcharts switch to vertical automatically. Use the toolbar button to switch between vertical (`切换纵排`) and horizontal (`恢复横排`); the source stays intact. Both the card and the fullscreen view have the switch, and they share one state.
+- **Automatic colors**: Flowcharts use English and Chinese labels, connections and groups to select light or dark theme colors. Authored styles take priority. The `自动配色` button toggles colors for the current diagram, and the same switch appears in fullscreen.
+- **Fullscreen**: a CSS overlay, not the system F11. Esc closes it and focus returns to the trigger; the zoom percentage is editable. The fullscreen toolbar also switches layout and automatic colors. See below for the controls and their states.
 - **Export**: SVG only, serialised from the filtered tree.
 - **Theme**: always follows the host's light/dark mode, with separate cache entries for each.
+
+### Color and layout controls in fullscreen
+
+The text buttons on the left of the fullscreen toolbar share one state with the card:
+
+- **Vertical / horizontal layout**: A simple LR flowchart in horizontal layout shows `切换纵排`. Clicking it lays the diagram out top to bottom, fits the new layout to the fullscreen canvas, and changes the button to `恢复横排`. Clicking again returns to the original direction. A flowchart already switched to vertical automatically shows `自动纵排 · 恢复横排`.
+- **Automatic colors**: When enabled, the button reads `自动配色 ✓`. Clicking it turns off semantic coloring and restores mermaid's original colors; clicking again enables them. Toggling colors keeps the current zoom level. Non-flowcharts do not show this button.
+
+Changes made in fullscreen also apply to the card. After you exit fullscreen, the card keeps the same direction and color setting, and reopening fullscreen shows that same state. Diagrams that cannot rotate do not show the layout button.
 
 ## Screenshots
 
@@ -34,7 +43,11 @@ English | [中文](README.md)
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/source-view.png" alt="Source view"><br><sub><code>&lt;/&gt;</code> shows the source; the control row stays above the code block</sub></td>
-    <td align="center"><img src="docs/screenshots/fullscreen.png" alt="Fullscreen view"><br><sub>Fullscreen: the zoom percentage is editable</sub></td>
+    <td align="center"><img src="docs/screenshots/fullscreen.png" alt="Fullscreen horizontal layout with automatic colors on"><br><sub>Fullscreen, horizontal layout: use the left buttons to switch to vertical or toggle automatic colors; zoom, export and exit stay on the right</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/fullscreen-vertical.png" alt="Fullscreen vertical layout with automatic colors on"><br><sub>Click <code>切换纵排</code> in fullscreen: the diagram is laid out vertically and refitted, and the button becomes <code>恢复横排</code></sub></td>
+    <td align="center"><img src="docs/screenshots/fullscreen-colors-off.png" alt="Fullscreen horizontal layout with automatic colors off"><br><sub>Click <code>自动配色</code> in fullscreen: mermaid's original colors return; click again to re-enable them without resetting zoom</sub></td>
   </tr>
 </table>
 
@@ -99,6 +112,25 @@ Work in this order and confirm each step before moving on:
 
 Do not modify plugin source, and do not disable DSH security settings to make a check pass.
 ```
+
+## Tests
+
+After changing `src/`, rebuild first, then run the full suite with Node's built-in test runner. The tests need no browser or extra test dependencies.
+
+```powershell
+npm install
+npm run build
+npm test
+```
+
+`npm test` currently runs 102 tests, all passing. They cover fence detection and directive stripping, caching and keys, SVG sanitising, the render queue and breaker, adaptive height, semantic palette contrast, viewport dragging, and the fullscreen controls. Regressions for the new fullscreen switches live in [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs):
+
+- The fullscreen toolbar has the same layout and color buttons as the card. Clicking them invokes the card's actions, and their text, disabled state and visibility follow the card.
+- After a layout change re-renders, fullscreen replaces the SVG and fits the page again. A color toggle refreshes the displayed SVG without refitting.
+- While the card is pending or in error, the color button stays in sync with the displayed SVG. Disposing the card clears the subscription and closes fullscreen.
+- The Tab focus loop skips hidden or disabled buttons.
+
+These tests do not launch a browser. Real clicks, layout reflow and light/dark screenshots are checked with a local Chromium probe on the development machine; the screenshots are shown above.
 
 ## Changelog
 
