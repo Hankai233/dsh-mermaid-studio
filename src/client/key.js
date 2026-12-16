@@ -109,6 +109,7 @@
       'font:' + input.fontCode,
       'cfg:' + input.renderConfig,
       'san:' + MMS.CONFIG.SANITIZER_VERSION,
+      'pipe:' + MMS.CONFIG.PIPELINE_VERSION,
       'src:' + input.source
     ];
   }

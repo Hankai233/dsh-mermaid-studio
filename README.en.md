@@ -123,7 +123,7 @@ npm run build
 npm test
 ```
 
-`npm test` currently runs 122 tests, all passing. They cover fence detection and directive stripping, caching and keys, SVG sanitising, the render queue and breaker, adaptive height and remembered layout direction, sanitised-template reuse, L2 access metadata, semantic palette contrast, viewport dragging, and the fullscreen controls and layout. Fullscreen regressions live in [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs) and [`test/fullscreen-layout.test.mjs`](test/fullscreen-layout.test.mjs):
+`npm test` currently runs 131 tests, all passing. They cover fence detection and directive stripping, caching and keys (pipeline version, effective config/font, deferred write after fonts load, expired-entry cleanup and L2 access metadata), SVG sanitising and template reuse, the render queue/breaker and uninstall cleanup, adaptive height and remembered layout direction, streaming child-node fallback, semantic palette contrast, viewport dragging, and the fullscreen controls, pause/resume, error teardown and layout. Fullscreen regressions live in [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs) and [`test/fullscreen-layout.test.mjs`](test/fullscreen-layout.test.mjs):
 
 - The fullscreen toolbar has the same layout and color buttons as the card. Clicking them invokes the card's actions, and their text, disabled state and visibility follow the card.
 - After a layout change re-renders, fullscreen replaces the SVG and fits the page again. A color toggle refreshes the displayed SVG without refitting.

@@ -342,7 +342,17 @@
         return requestAsPromise(store.get(key));
       })
         .then(function (record) {
-          if (!isUsable(record)) return null;
+          if (!isUsable(record)) {
+            // Expired/foreign-schema/foreign-engine entry: drop it from L2 now
+            // instead of leaving it to occupy the 32MB budget until the next
+            // startup sweep.
+            if (record && record.key === key) {
+              hitMeta.delete(key);
+              if (totalBytes !== null) totalBytes = Math.max(0, totalBytes - (record.bytes || 0));
+              removeKeys([key]).catch(function () {});
+            }
+            return null;
+          }
           l1Set(key, record);
           if (stats) stats.cacheHitL2 += 1;
           rememberHit(key, record);
@@ -371,7 +381,19 @@
       // days of a visibly wrong diagram.
       if (!fontsSettled(g.document)) {
         if (stats) stats.note('cacheSkipFont');
-        return Promise.resolve(false);
+        // The fonts are still loading: instead of dropping the write forever
+        // (the old behaviour froze a fallback-geometry render out of the cache
+        // or never cached the diagram at all), wait for FontFaceSet.ready and
+        // write once if the fonts really settled. No polling: one retry only.
+        var fonts = g.document && g.document.fonts;
+        if (!fonts || !fonts.ready || typeof fonts.ready.then !== 'function') return Promise.resolve(false);
+        return fonts.ready.then(function () {
+          if (closed || !config.cacheEnabled) return false;
+          if (!fontsSettled(g.document)) return false;
+          return put(record);
+        }, function () {
+          return false;
+        });
       }
       l1Set(record.key, record);
       if (stats) stats.cacheWrite += 1;

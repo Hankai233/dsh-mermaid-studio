@@ -463,3 +463,28 @@ test('colour refresh still updates the displayed SVG while a replacement is pend
   assert.equal(controller.fitCalls, 1);
   viewer.close();
 });
+
+test('fullscreen pauses the card controller while open and restores it on close', async () => {
+  const env = await load();
+  const card = makeCard(env.doc);
+  card.paused = 0;
+  card.pauseLayout = () => { card.paused += 1; };
+  card.resumeLayout = () => { card.paused -= 1; };
+  const viewer = env.MMS.createViewer({ exporter: {}, onExport() {} });
+  viewer.open(card);
+  env.flushFrames();
+  assert.equal(card.paused, 1);
+  viewer.close();
+  assert.equal(card.paused, 0);
+});
+
+test('a card entering the error state closes the fullscreen clone instead of showing a stale SVG', async () => {
+  const env = await load();
+  const card = makeCard(env.doc);
+  const viewer = env.MMS.createViewer({ exporter: {}, onExport() {} });
+  viewer.open(card);
+  env.flushFrames();
+  assert.equal(viewer.isOpen(), true);
+  card.emit('error');
+  assert.equal(viewer.isOpen(), false, 'overlay closes so the card error + retry controls are visible');
+});

@@ -239,3 +239,25 @@ test('reset() releases a hung render immediately and notifies pending jobs', asy
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(outcomes, [], 'timers of the abandoned job were cleared');
 });
+
+test('dispose() abandons queued and running work without touching the engine', async () => {
+  const { MMS, stats } = await loadQueue();
+  let resets = 0;
+  const dropped = [];
+  const outcomes = [];
+  const queue = MMS.createQueue({
+    renderer: { render: () => new Promise(() => {}), reset: () => { resets += 1; } },
+    stats,
+    timeoutMs: 10000,
+    onOutcome: (o) => outcomes.push(o.type)
+  });
+  queue.push({ uid: 'running', source: 'a' });
+  queue.push({ uid: 'queued', source: 'a', onDrop: () => dropped.push('queued') });
+  queue.dispose();
+  assert.equal(queue.isBusy(), false);
+  assert.equal(queue.length(), 0);
+  assert.deepEqual(dropped, ['queued']);
+  assert.equal(resets, 0, 'uninstall must not evaluate the 3.5MB engine again');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(outcomes, [], 'late timers/promises produce no outcomes after dispose');
+});

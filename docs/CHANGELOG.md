@@ -60,6 +60,7 @@
 | 2026-12-15 | 文档 / 发布 | README 双语补充全屏布局说明并更新测试记录；0.3.2 发到 npm（推送 tag `v0.3.2` 触发 GitHub Actions，run `49566010734`；Trusted Publishing + provenance） | `b9e4639` |
 | 2026-12-16 | 修复 / 性能 | 修复渲染调度、治理键剥离与消毒作用域隐患，优化流式输出、主题切换、预渲染与缓存路径占用 | — |
 | 2026-12-16 | 性能（第二批） | 布局方向记忆、L1 消毒模板缓存、视口/全屏/骨架动画优化、L2 访问元数据拆分 | — |
+| 2026-12-16 | 修复 / 测试（第三批） | 缓存键版本化与实际配置、字体就绪补写、流式 DOM 兜底、卸载与全屏错误态清理；harness 对齐当前契约后 32/32 零失败 | — |
 
 ## [未发布]
 
@@ -72,6 +73,10 @@
 - 2026-12-16 · **`<use>` 循环校验改用遍历时建立的精确 id 表，`fe*` 元素只放行显式白名单。** 不再把 `href` 当 CSS 选择器喂给 `querySelector`，修复带 `.`/`:` 的合法 id 漏检循环或抛错；`feImage` 等未列出的滤镜元素不再因 `fe` 前缀被放行。（`src/client/sanitize.js`）
 - 2026-12-16 · **超长围栏复用已有卡片并释放旧任务。** 流式内容越过 50,000 字符后继续变化不再每批新建卡片，修复脱离 `record.cards`、无法清理的幽灵卡片与观察泄漏；`parseFence` 只读取一次源码，首行识别只看前 16KB，超长分支不再对全文做 SHA-1 建 key。（`src/client/scan.js`、`src/client/fence.js`）
 - 2026-12-16 · **队列回调与手动重置更稳健。** `onStart`、timeout 的 `onOutcome` 包 try/catch，timeout 先安装 abandon 定时器再上报；`reset()` 立即释放仍被悬挂渲染占用的槽位并通知未执行的队列任务，旧 Promise 晚到不再产生结果。`dispose()` 同步清理 `__mmsDebug`，缓存卸载时取消命中计数定时器并阻止卸载期间的迟到读取重新打开数据库。（`src/client/queue.js`、`src/client/index.js`、`src/client/cache.js`）
+- 2026-12-16 · **缓存键版本化并覆盖实际渲染配置与生效字体。** 新增 `CONFIG.PIPELINE_VERSION` 作为 key 的 `pipe:` 分量，后处理算法（配色/纵排/规范化）变化时递增即可全量失效；`renderConfig.configToken` 补齐 `baseConfig` 全部字段（`startOnLoad`、`suppressErrorRendering`、`maxEdges`、深色 `themeLineColor`、节点/层级间距与 padding）；新增 `effectiveFontFamily(source, hostFont)`，flowchart/graph 用实际生效的 `FLOWCHART_FONT` 入键，宿主字体变化不再让流程图无谓重渲，其他图种仍按宿主字体入键。字体尚在加载时 `cache.put` 改为等待一次 `document.fonts.ready` 后重试写入，不再永久丢写。（`src/client/config.js`、`src/client/key.js`、`src/client/render.js`、`src/client/scan.js`、`src/client/cache.js`）
+- 2026-12-16 · **流式输出替换文本节点/插子元素时也能识别代码块变化。** `handleMutations` 的 childList 分支现在对新增与移除的任意节点（含文本节点、内联 `<span>`）用 `nearestBlock()` 回溯所属 `.md-code-block` 并排入候选，不再只依赖 `characterData` 原地改值。（`src/client/scan.js`）
+- 2026-12-16 · **生命周期与错误态收尾。** 新增 `queue.dispose()`：卸载时清掉排队任务并通过 `onDrop` 通知，释放悬挂任务的槽位/定时器且不再重建 mermaid 引擎，`app.dispose()` 调用它；删除 `dropRoot()` 里集合清空后仍执行的两段 `io.unobserve` 死代码；L2 `get` 读到过期/异 schema 记录立即从 IndexedDB 删除并扣减容量计数；全屏打开期间卡片进入 `error` 时关闭持旧 SVG 克隆的 overlay，回到卡片的错误与重试控件。（`src/client/queue.js`、`src/client/index.js`、`src/client/scan.js`、`src/client/cache.js`、`src/client/viewer.js`）
+- 2026-12-16 · **性能台账的 longtask 归因覆盖渲染后处理。** 队列的渲染归因窗口改为在 `onOutcome` 同步注入/染色/写缓存之后才关闭，`lastDurationMs`/冷却也包含这段耗时；此前 `sanitize`、`paintFlow`、cache 写入产生的长任务全被算到宿主头上，低估插件自身卡顿。（`src/client/queue.js`）
 
 ### 性能
 
@@ -90,6 +95,7 @@
 
 - 2026-12-16 · **回归用例 104 → 117。** 新增覆盖：`init`/`initialize`/无冒号、BOM/前导空行/frontmatter flow map 的治理键剥离；`:not(renderId)` 作用域、非法 `renderId`、带点 id 的 `<use>` 循环、未列出的 `fe*` 元素；并发缓存读取去重与 `sweep` 复用总量；`dropBackground` 通知与 `reset` 立即释放槽位；后台任务被丢弃后预渲染继续、过期 job 结果不注入不缓存、`rerenderAll` 跳过离屏卡片。（`test/fence.test.mjs`、`test/sanitize.test.mjs`、`test/queue.test.mjs`、`test/cache.test.mjs`、`test/scan-maps.test.mjs`）
 - 2026-12-16 · **回归用例 117 → 122。** 新增 `test/layout-hints.test.mjs` 覆盖自动纵排提示、手动横排 pin 与非旋转源码；sanitize 测试新增模板命中不重复解析、字符串变化重新消毒；cache 测试新增 L2 命中只写紧凑 meta 记录且不改 SVG 记录；全屏控件测试的 fit 次数断言更新为“下一帧一次”，对应删除同步 fit。（`test/layout-hints.test.mjs`、`test/sanitize.test.mjs`、`test/cache.test.mjs`、`test/fullscreen-controls.test.mjs`）
+- 2026-12-16 · **回归用例 122 → 131。** 新增 `test/render-config.test.mjs` 覆盖全量 configToken、flowchart 实际字体与 `PIPELINE_VERSION` 入键；cache 新增字体就绪延迟写入与 L2 过期即删；queue 新增 dispose 不重建引擎且不再产出结果；fullscreen 新增暂停/恢复卡片控制器与 error 关闭 overlay；scan 新增 childList 插入/移除节点回溯所属代码块。浏览器验收侧对齐过时契约：#1/#4b/#5 按当前常驻工具行与两个文字按钮更新断言，#30 改测 `.mms-vp` 预留高度，#32/#33 改为取 `.mms-stage > svg`（原来取到工具栏图标，并非子图渲染回归），#13 改按完整缓存 key 定位记录（记录不再存 `source`），并同步 `cases.json`；完整 harness 32/32 零失败，#11/#18/#24 三条人工项仍为 pending，`acceptance --check` 通过，`--gate` 仅剩人工回滚演练 #18。（`qa/harness/run.mjs`、`qa/cases.json` 为本地验收通道，按仓库约定不入库）
 
 ## 0.3.2 - 2026-12-15
 

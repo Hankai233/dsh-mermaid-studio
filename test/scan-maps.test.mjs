@@ -139,9 +139,15 @@ async function boot(options) {
     querySelector: () => null
   };
   sandbox.document = doc;
-  sandbox.MutationObserver = function MutationObserver() {
-    this.observe = function () {};
+  sandbox.__mutationObservers = [];
+  sandbox.MutationObserver = function MutationObserver(callback) {
+    var self = this;
+    this.callback = callback;
+    this.target = null;
+    this.options = null;
+    this.observe = function (target, options) { self.target = target; self.options = options; };
     this.disconnect = function () {};
+    sandbox.__mutationObservers.push(this);
   };
   if (options.lazy) {
     // Observing but never intersecting: every card stays offscreen, which is
@@ -482,4 +488,26 @@ test('rerenderAll skips off-screen cards instead of rendering the whole conversa
   await delay(10);
   assert.equal(env.seenKeys.length, 0, 'no cache lookup or render for cards outside the viewport');
   assert.equal(env.queue.pushes.length, 0);
+});
+
+test('inserting or removing a child node inside an existing code block re-examines that block', async (t) => {
+  const env = await boot({ sources: ['graph TD\n A --> B'], lazy: false, prerender: false });
+  const origParse = env.MMS.fence.parseFence;
+  let parses = 0;
+  env.MMS.fence.parseFence = function (block) { parses += 1; return origParse(block); };
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  assert.ok(await waitFor(() => env.queue.pushes.length === 1, 1500), 'initial render queued');
+
+  const root = env.doc.querySelectorAll(ROOT_SELECTOR)[0];
+  const rootObserver = env.sandbox.__mutationObservers.find((o) => o.target === root && o.options && o.options.characterData);
+  assert.ok(rootObserver, 'root observer captured');
+  const codeNode = { nodeType: 1, closest: (sel) => (sel === BLOCK_SELECTOR ? env.blocks[0] : null) };
+  const before = parses;
+  // Host replaces text via a childList mutation (inserting a text node) rather than characterData.
+  rootObserver.callback([
+    { type: 'childList', target: codeNode, addedNodes: [{ nodeType: 3, parentNode: codeNode, parentElement: codeNode }], removedNodes: [] },
+    { type: 'childList', target: codeNode, addedNodes: [], removedNodes: [{ nodeType: 3, parentNode: codeNode, parentElement: codeNode }] }
+  ]);
+  assert.ok(await waitFor(() => parses > before, 500), 'owning block was re-examined through the childList fallback');
 });

@@ -21,6 +21,12 @@
     SCHEMA: 1,
     /** Bumped whenever the sanitizer's rules change: it is part of every key. */
     SANITIZER_VERSION: 1,
+    /**
+     * Bumped whenever post-render output changes without a schema/sanitizer
+     * change: paintFlow palette/rules, verticalSource/preferVertical,
+     * normalisation, template-cache semantics. Part of every cache key.
+     */
+    PIPELINE_VERSION: 1,
     /** Effective entry capacity is halved by the dual-theme split (§6.1). */
     CACHE_MAX_MB: 32,
     CACHE_TTL_DAYS: 30,

@@ -17,9 +17,9 @@
    * Flowcharts are text-heavy, so they always render with a CJK-capable UI stack
    * instead of whatever the host passes in.
    *
-   * The cache signature cannot see the source, so it cannot fold this override
-   * in; its constant `flowchart=…` marker already separates flowchart output from
-   * plain-theme output, and a host font change costs one redundant render at worst.
+   * effectiveFontFamily() below is shared with the cache key, so a flowchart
+   * keys on this constant (a host font change no longer invalidates it) while
+   * every other diagram keys on the host family it actually renders with.
    */
   var FLOWCHART_FONT = '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif';
 
@@ -49,14 +49,28 @@
     };
   }
 
+  /** Same test doRender() uses to pick the flowchart font stack. */
+  function usesFlowchartFont(source) {
+    return /^[ \t]*(?:flowchart|graph)\b/im.test(source || '');
+  }
+
+  function effectiveFontFamily(source, hostFontFamily) {
+    return usesFlowchartFont(source) ? FLOWCHART_FONT : hostFontFamily;
+  }
+
   /** `cfg:` part of the cache key: fixed keys, fixed order, no JSON.stringify. */
   function configToken(theme, fontFamily) {
+    var dark = theme === 'dark';
     return [
-      'theme=' + (theme === 'dark' ? 'dark' : 'default'),
+      'theme=' + (dark ? 'dark' : 'default'),
       'font=' + fontFamily,
       'securityLevel=strict',
-      'flowchart=adaptive-color-2',
-      'maxTextSize=' + MMS.CONFIG.MAX_SOURCE_CHARS
+      'startOnLoad=false',
+      'suppressErrorRendering=true',
+      'maxTextSize=' + MMS.CONFIG.MAX_SOURCE_CHARS,
+      'maxEdges=2000',
+      'themeLineColor=' + (dark ? '#b6c6d9' : 'none'),
+      'flowchart=nodeSpacing32,rankSpacing32,padding14'
     ].join(';');
   }
 
@@ -165,7 +179,7 @@
       var fontFamily = job.fontFamily || 'ui-monospace, SFMono-Regular, Menlo, monospace';
       var renderId = job.renderId || nextRenderId(job.uid);
       try {
-        if (/^[ \t]*(?:flowchart|graph)\b/im.test(job.source)) fontFamily = FLOWCHART_FONT;
+        if (usesFlowchartFont(job.source)) fontFamily = FLOWCHART_FONT;
         engine.initialize(baseConfig(job.theme, fontFamily));
         return Promise.resolve(engine.render(renderId, job.source)).then(
           function (result) {
@@ -208,5 +222,11 @@
   }
 
   MMS.createRenderer = createRenderer;
-  MMS.renderConfig = { baseConfig: baseConfig, configToken: configToken, cleanupTemp: cleanupTemp };
+  MMS.renderConfig = {
+    baseConfig: baseConfig,
+    configToken: configToken,
+    cleanupTemp: cleanupTemp,
+    effectiveFontFamily: effectiveFontFamily,
+    FLOWCHART_FONT: FLOWCHART_FONT
+  };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

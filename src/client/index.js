@@ -290,6 +290,7 @@
       dispose: function () {
         disposed = true;
         if (scanner) scanner.dispose();
+        if (queue && typeof queue.dispose === 'function') queue.dispose();
         if (viewer) viewer.close();
         if (unsubscribeTheme) unsubscribeTheme();
         if (unmountStyles) unmountStyles();

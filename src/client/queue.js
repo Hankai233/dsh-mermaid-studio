@@ -148,9 +148,7 @@
         clearTimeout(timer);
         clearTimeout(abandonTimer);
         running = null;
-        closeWindow(now());
-        lastEndedAt = now();
-        lastDurationMs = lastEndedAt - startedAt;
+        lastDurationMs = now() - startedAt;
         if (kind === 'ready') {
           noteSuccess();
           // The one place a render duration is measured: after the promise
@@ -180,6 +178,15 @@
         } catch (error) {
           if (stats) stats.error('onOutcome: ' + error.message);
         }
+        // Close the attribution window only after the outcome handler has run:
+        // for a ready result that handler synchronously sanitises, injects,
+        // paints and kicks off the cache write. Closing it before onOutcome
+        // counted all of that post-render work as host jank and hid it from
+        // the plugin's own ledger.
+        var endedAt = now();
+        closeWindow(endedAt);
+        lastEndedAt = endedAt;
+        lastDurationMs = endedAt - startedAt;
         pump();
       }
 
@@ -420,10 +427,35 @@
       renderer.reset();
     }
 
+    /**
+     * Plugin uninstall: stop accepting work, drop queued jobs and release a
+     * running job's slot/timers without re-evaluating the engine. Late promise
+     * settlements are ignored because `settled` is already true.
+     */
+    function dispose() {
+      breakerOpen = true;
+      var abandoned = pending;
+      pending = [];
+      for (var i = 0; i < abandoned.length; i += 1) {
+        abandoned[i].dropped = true;
+        notifyDropped(abandoned[i]);
+      }
+      if (pumpTimer !== null) {
+        clearTimeout(pumpTimer);
+        pumpTimer = null;
+      }
+      if (activeControl) {
+        var control = activeControl;
+        activeControl = null;
+        control.settleForReset();
+      }
+    }
+
     return {
       push: push,
       clear: clear,
       reset: reset,
+      dispose: dispose,
       dropBackground: dropBackground,
       isBreakerOpen: function () {
         return breakerOpen;

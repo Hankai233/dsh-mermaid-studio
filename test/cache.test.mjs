@@ -171,7 +171,7 @@ function createIdb() {
   };
 }
 
-async function loadCache(idb) {
+async function loadCache(idb, doc) {
   const sandbox = {
     console,
     TextEncoder,
@@ -179,7 +179,7 @@ async function loadCache(idb) {
     clearTimeout,
     isFinite,
     indexedDB: idb.factory,
-    document: { fonts: { status: 'loaded' } },
+    document: doc || { fonts: { status: 'loaded' } },
     localStorage: {
       getItem: () => null,
       setItem: () => {},
@@ -350,4 +350,38 @@ test('L2 hit access bumps go to one compact meta record, never the SVG record', 
   assert.equal(after.hits, 0, 'the SVG record itself was not rewritten');
   assert.equal(after.svg, before.svg);
   assert.ok(JSON.stringify(meta).length < 1000, 'meta record stays tiny');
+});
+
+test('a cache write while fonts are loading waits for fonts.ready and retries once', async () => {
+  const idb = createIdb();
+  const fonts = { status: 'loading' };
+  let releaseFonts;
+  fonts.ready = new Promise((resolve) => { releaseFonts = resolve; });
+  const { MMS, stats } = await loadCache(idb, { fonts });
+  const cache = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  const pending = cache.put(record(cache, MMS, 'font-wait', 600, 1));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(cache.l1Size(), 0, 'nothing cached while the webfont is still loading');
+  assert.equal(stats.cacheSkipFont, 1, 'the skip is still visible in the ledger');
+  fonts.status = 'loaded';
+  releaseFonts();
+  await pending; // put() resolves to the byte delta (0 under the cap), not a boolean
+  assert.equal(cache.l1Size(), 1, 'the deferred write landed once the fonts settled');
+  assert.equal(idb.size(), 1);
+});
+
+test('L2 get deletes an expired record instead of leaving it to occupy capacity', async () => {
+  const idb = createIdb();
+  const { MMS, stats } = await loadCache(idb);
+  const writer = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  const expired = record(writer, MMS, 'stale', 600, 1);
+  expired.expiresAt = Date.now() - 1000;
+  await writer.put(expired);
+  assert.ok(idb.raw('stale'));
+
+  const reader = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  await reader.open();
+  assert.equal(await reader.get('stale'), null);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(idb.raw('stale'), undefined, 'the expired L2 entry is removed on read');
 });

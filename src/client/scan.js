@@ -133,14 +133,6 @@
         disposeRecord(blockRecord);
       });
       record.cards.clear();
-      if (io) {
-        record.cards.forEach(function (blockRecord) {
-          if (blockRecord.card) io.unobserve(blockRecord.card.el);
-        });
-        record.candidates.forEach(function (block) {
-          io.unobserve(block);
-        });
-      }
       roots.delete(root);
     }
 
@@ -171,20 +163,37 @@
         var added = mutation.addedNodes;
         for (var a = 0; a < added.length; a += 1) {
           var node = added[a];
-          if (node.nodeType !== 1) continue;
-          if (node.matches && node.matches(MMS.fence.SELECTORS.block)) candidate(record, node);
-          if (node.querySelectorAll) {
+          if (node.nodeType === 1 && node.matches && node.matches(MMS.fence.SELECTORS.block)) candidate(record, node);
+          if (node.nodeType === 1 && node.querySelectorAll) {
             var inner = node.querySelectorAll(MMS.fence.SELECTORS.block);
             for (var b = 0; b < inner.length; b += 1) candidate(record, inner[b]);
+          }
+          // Hosts may stream by inserting/replacing child nodes (a text node
+          // or an inline <span>) inside the existing code block instead of
+          // mutating characterData in place. Mark the block that owns the
+          // insertion so its source is re-read on the idle flush.
+          var owner = nearestBlock(mutation.target && mutation.target.nodeType === 1 ? mutation.target : (mutation.target && mutation.target.parentElement) || mutation.target);
+          if (owner) candidate(record, owner);
+          if (node.nodeType !== 1) {
+            var parentOwner = nearestBlock(node.parentElement || node.parentNode || null);
+            if (parentOwner) candidate(record, parentOwner);
           }
         }
         var removed = mutation.removedNodes;
         for (var r = 0; r < removed.length; r += 1) {
           var gone = removed[r];
-          if (gone.nodeType !== 1) continue;
-          record.cards.forEach(function (blockRecord, block) {
-            if (block === gone || gone.contains(block)) disposeRecord(blockRecord);
-          });
+          if (gone.nodeType === 1) {
+            record.cards.forEach(function (blockRecord, block) {
+              if (block === gone || (gone.contains && gone.contains(block))) disposeRecord(blockRecord);
+            });
+          }
+          // Text-node replacement inside an existing block: the block is still
+          // connected but its source changed, so re-examine it (or forget the
+          // card if the whole block went away).
+          var removedOwner = nearestBlock(mutation.target && mutation.target.nodeType === 1 ? mutation.target : (mutation.target && mutation.target.parentElement) || mutation.target);
+          if (removedOwner && !(gone.nodeType === 1 && (gone === removedOwner || (gone.contains && gone.contains(removedOwner))))) {
+            candidate(record, removedOwner);
+          }
         }
       }
       // Only collect here. The flush runs on the idle hop `candidate()` already
@@ -441,13 +450,22 @@
       var sample = typeof app.fontSample === 'function'
         ? app.fontSample(block)
         : { family: app.fontFamily(block), code: MMS.theme.sampleFontCode(block) };
+      var fontFamily = sample.family;
+      var fontCode = sample.code;
+      // Key on the font the renderer will actually use. Flowcharts ignore the
+      // host family (FLOWCHART_FONT), so a host font change must not invalidate
+      // every cached flowchart; other diagram types still key on the host family.
+      if (MMS.renderConfig && typeof MMS.renderConfig.effectiveFontFamily === 'function') {
+        fontFamily = MMS.renderConfig.effectiveFontFamily(source, sample.family);
+        fontCode = fontFamily;
+      }
       return MMS.key.buildKey({
         mermaidVersion: app.mermaidVersion(),
         theme: theme,
         scopeHash: app.scopeHash(),
-        themeRevision: theme + '@' + sample.code,
-        fontCode: sample.code,
-        renderConfig: MMS.renderConfig.configToken(theme, sample.family),
+        themeRevision: theme + '@' + fontCode,
+        fontCode: fontCode,
+        renderConfig: MMS.renderConfig.configToken(theme, fontFamily),
         source: source
       });
     }

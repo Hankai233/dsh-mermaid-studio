@@ -238,6 +238,13 @@
           return;
         }
         syncControls();
+        if (reason === 'error') {
+          // The overlay holds a clone of the last good SVG; showing it after
+          // the card fell into an error state would be stale. Closing returns
+          // the reader to the card's own error message and retry controls.
+          close();
+          return;
+        }
         if (reason === 'ready') refreshSvg(true);
         else if (reason === 'colors') refreshSvg(false);
       }
