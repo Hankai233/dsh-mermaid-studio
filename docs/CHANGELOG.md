@@ -62,11 +62,11 @@
 | 2026-12-16 | 性能（第二批） | 布局方向记忆、L1 消毒模板缓存、视口/全屏/骨架动画优化、L2 访问元数据拆分 | `fb77957` |
 | 2026-12-16 | 修复 / 测试（第三批） | 缓存键版本化与实际配置、字体就绪补写、流式 DOM 兜底、卸载与全屏错误态清理；harness 对齐当前契约后 32/32 零失败 | `d77417b` |
 | 2026-12-16 | 新增 | 接入 Cordis 日志组件：记录渲染、注入与 SVG 导出的 debug / warn / error，保留有界日志环并通过 `__mmsDebug.logs()` 查看；Host 同步改用 `ctx.logger` | `e552d9a` |
-| 2026-12-16 | 发布 | 0.3.3 发布到 npm（推送 tag `v0.3.3` 触发 GitHub Actions；Trusted Publishing + provenance） | — |
+| 2026-12-16 | 发布 | 0.3.3 发到 npm（推送 tag `v0.3.3` 触发 GitHub Actions，run `49764854435`；Trusted Publishing + provenance） | `ae8d4d5` |
 
 ## 0.3.3 - 2026-12-16
 
-这一版集中在三块：新增基于 Cordis 的渲染与导出日志组件，记录 `debug` / `info` / `warn` / `error` 并保留有界日志环；加固长对话与流式渲染，涵盖调度、主题切换、预渲染、缓存键版本化、字体就绪写入与资源卸载；修复治理键剥离、CSS 作用域、`<use>` 循环校验、后台任务收尾与错误态清理等隐患。`npm test` 共 139 条全部通过。
+这一版集中在三块：新增基于 Cordis 的渲染与导出日志组件，记录 `debug` / `info` / `warn` / `error` 并保留有界日志环；加固长对话与流式渲染，涵盖调度、主题切换、预渲染、缓存键版本化、字体就绪写入与资源卸载；修复治理键剥离、CSS 作用域、`<use>` 循环校验、后台任务收尾与错误态清理等隐患。`npm test` 共 139 条全部通过。0.3.3 已通过 tag `v0.3.3` 的 GitHub Actions 发布到 npm（run `49764854435`，Trusted Publishing + provenance）。
 
 ### 新增
 
