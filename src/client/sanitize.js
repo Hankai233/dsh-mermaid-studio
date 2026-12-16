@@ -470,6 +470,37 @@
 
   function createSanitizer(options) {
     var stats = options && options.stats;
+    /**
+     * Page-memory templates of already-sanitized SVGs, keyed by cache key.
+     * A template is a detached sanitized root; a hit only clones it with
+     * importNode() and never re-parses or re-walks the markup. Only L1/L2
+     * records in this page reach it — persisted records are still treated as
+     * untrusted input on the first hit after a reload. Bounded by both entry
+     * count and a conservative SVG-text byte proxy, so the extra detached DOM
+     * cannot grow with a long session.
+     */
+    var templates = new Map();
+    var templateBytes = 0;
+    var TEMPLATE_MAX = 12;
+    var TEMPLATE_MAX_BYTES = 3 * 1024 * 1024;
+
+    function storeTemplate(id, entry) {
+      if (templates.has(id)) {
+        templateBytes -= templates.get(id).bytes;
+        templates.delete(id);
+      }
+      templates.set(id, entry);
+      templateBytes += entry.bytes;
+      while (templates.size > TEMPLATE_MAX || templateBytes > TEMPLATE_MAX_BYTES) {
+        var oldest = templates.keys().next().value;
+        if (oldest === undefined) break;
+        var gone = templates.get(oldest);
+        templates.delete(oldest);
+        templateBytes -= gone ? gone.bytes : 0;
+        if (oldest === id) break;
+      }
+      if (templateBytes < 0) templateBytes = 0;
+    }
 
     /**
      * @returns {{root: Element, nodes: number, droppedRules: number}}
@@ -615,14 +646,40 @@
     }
 
     /** The single injection exit: sanitize detached, then import + replace. */
-    function inject(container, svgString, renderId) {
+    function inject(container, svgString, renderId, templateId) {
+      if (typeof templateId === 'string' && templateId) {
+        var tpl = templates.get(templateId);
+        if (tpl && tpl.renderId === renderId && tpl.svgString === svgString) {
+          // Refresh LRU position.
+          templates.delete(templateId);
+          templates.set(templateId, tpl);
+          var cached = g.document.importNode(tpl.root, true);
+          container.replaceChildren(cached);
+          if (stats && typeof stats.note === 'function') stats.note('sanitizeTemplateHits', 1);
+          return { svg: cached, nodes: tpl.nodes, droppedRules: tpl.droppedRules, template: true };
+        }
+      }
       var result = sanitize(svgString, renderId);
       var imported = g.document.importNode(result.root, true);
       container.replaceChildren(imported);
+      if (typeof templateId === 'string' && templateId) {
+        storeTemplate(templateId, {
+          root: result.root,
+          renderId: renderId,
+          svgString: svgString,
+          nodes: result.nodes,
+          droppedRules: result.droppedRules,
+          bytes: svgString.length * 2
+        });
+      }
       return { svg: imported, nodes: result.nodes, droppedRules: result.droppedRules };
     }
 
-    return { sanitize: sanitize, inject: inject };
+    return {
+      sanitize: sanitize,
+      inject: inject,
+      templateCount: function () { return templates.size; }
+    };
   }
 
   MMS.SanitizeError = SanitizeError;

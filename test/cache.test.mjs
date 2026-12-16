@@ -160,6 +160,9 @@ function createIdb() {
     size() {
       return data.size;
     },
+    raw(key) {
+      return data.get(key);
+    },
     bytes() {
       let total = 0;
       for (const record of data.values()) total += record.bytes || 0;
@@ -321,4 +324,30 @@ test('sweep() seeds the byte total so the first put does not read the store agai
   await cache.put(record(cache, MMS, 'b', 600, 2));
   assert.equal(idb.calls.getAll, afterSweep, 'put reused the total from sweep');
   assert.equal(idb.size(), 2);
+});
+
+test('L2 hit access bumps go to one compact meta record, never the SVG record', async () => {
+  const idb = createIdb();
+  const { MMS, stats } = await loadCache(idb);
+  const writer = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  await writer.put(record(writer, MMS, 'a', 600, 1));
+  const before = idb.raw('a');
+  const putCallsBefore = idb.calls.put;
+
+  const reader = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  await reader.open();
+  const found = await reader.get('a');
+  assert.ok(found && found.svg === before.svg, 'L2 hit served');
+  await new Promise((resolve) => setTimeout(resolve, 950));
+
+  const metaKey = MMS.cacheInternal.META_KEY;
+  const meta = idb.raw(metaKey);
+  assert.ok(meta && meta.entries && meta.entries.a, 'one meta record holds the access counters');
+  assert.equal(meta.entries.a.hits, 1);
+  assert.ok(meta.entries.a.lastUsed >= before.lastUsed);
+  assert.equal(idb.calls.put, putCallsBefore + 1, 'only the compact meta record was written');
+  const after = idb.raw('a');
+  assert.equal(after.hits, 0, 'the SVG record itself was not rewritten');
+  assert.equal(after.svg, before.svg);
+  assert.ok(JSON.stringify(meta).length < 1000, 'meta record stays tiny');
 });

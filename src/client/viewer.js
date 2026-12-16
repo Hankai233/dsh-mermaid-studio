@@ -21,6 +21,7 @@
     var previousOverflow = null;
     var previousFocus = null;
     var stopCard = null;
+    var ownerCard = null;
 
     function close() {
       if (!overlay) return;
@@ -30,6 +31,10 @@
       }
       if (controller) controller.dispose();
       controller = null;
+      if (ownerCard && typeof ownerCard.resumeLayout === 'function') {
+        try { ownerCard.resumeLayout(); } catch (error) { /* best effort */ }
+      }
+      ownerCard = null;
       overlay.removeEventListener('pointermove', wakeRow);
       if (rowTimer) {
         clearTimeout(rowTimer);
@@ -299,7 +304,10 @@
         alwaysZoom: true,
         onScale: showScale
       });
-      controller.fitPage();
+      ownerCard = card;
+      if (typeof card.pauseLayout === 'function') {
+        try { card.pauseLayout(); } catch (error) { /* best effort */ }
+      }
 
       overlay.addEventListener('pointermove', wakeRow);
       syncControls();

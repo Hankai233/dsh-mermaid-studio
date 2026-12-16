@@ -122,7 +122,7 @@ npm run build
 npm test
 ```
 
-当前 `npm test` 共 104 条，全部通过。用例覆盖围栏识别与治理键剥离、缓存与 key、SVG 安全过滤、渲染队列与熔断、自适应高度、语义配色对比度、视口拖拽，以及全屏控件与布局。全屏回归在 [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs) 和 [`test/fullscreen-layout.test.mjs`](test/fullscreen-layout.test.mjs)：
+当前 `npm test` 共 122 条，全部通过。用例覆盖围栏识别与治理键剥离、缓存与 key、SVG 安全过滤、渲染队列与熔断、自适应高度与布局方向记忆、消毒模板复用、L2 访问元数据、语义配色对比度、视口拖拽，以及全屏控件与布局。全屏回归在 [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs) 和 [`test/fullscreen-layout.test.mjs`](test/fullscreen-layout.test.mjs)：
 
 - 全屏工具栏包含与卡片同款的纵排 / 配色按钮，点击时调用卡片同一套动作，并按卡片状态更新文字、禁用和隐藏。
 - 方向切换重排后，全屏替换为最新 SVG 并重新适应页面；配色切换更新当前显示的 SVG，但不触发重新适应。

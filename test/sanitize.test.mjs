@@ -423,3 +423,30 @@ test('a <use> cycle through an id with a dot is detected', () => {
 test('an fe* element outside the explicit filter whitelist is refused', () => {
   throwsBlocked(() => sanitizeOnce(svgFixture([new FakeElement('feImage')])), /element <feImage> is not allowed/);
 });
+
+test('inject reuses a page-memory sanitized template until the string or key changes', async () => {
+  const local = { root: null };
+  const dom = domFor(local);
+  let parses = 0;
+  dom.DOMParser.prototype.parseFromString = function () {
+    parses += 1;
+    return { documentElement: local.root, getElementsByTagName: () => [] };
+  };
+  dom.document.importNode = function (node) { return { cloneOf: node }; };
+  const S = (await loadSanitize(dom)).MMS.createSanitizer({ stats: { notes: [], note(k, n) { this.notes.push([k, n]); } } });
+  const container = { child: null, replaceChildren(node) { this.child = node; } };
+
+  local.root = svgFixture([new FakeElement('rect', { width: '10' })]);
+  const first = S.inject(container, '<svg data-v="1"/>', 'mms-test', 'cache-key');
+  assert.equal(first.template, undefined);
+  assert.equal(parses, 1);
+
+  const second = S.inject(container, '<svg data-v="1"/>', 'mms-test', 'cache-key');
+  assert.equal(second.template, true, 'second injection clones the sanitized template');
+  assert.equal(parses, 1, 'no second parse/sanitize walk');
+  assert.equal(S.templateCount(), 1);
+
+  const third = S.inject(container, '<svg data-v="2"/>', 'mms-test', 'cache-key');
+  assert.equal(third.template, undefined, 'different SVG under the same key is re-sanitized');
+  assert.equal(parses, 2);
+});

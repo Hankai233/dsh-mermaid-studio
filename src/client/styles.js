@@ -65,13 +65,18 @@
     '.mms-skeleton span:nth-child(2){width:min(240px,55%);animation-delay:.15s}',
     '.mms-skeleton span:nth-child(3){width:min(160px,40%);animation-delay:.3s}',
     '@keyframes mms-pulse{0%,100%{opacity:.45}50%{opacity:1}}',
-    '.mms-skeleton[data-sized="1"]{padding:0}',
+    '.mms-skeleton[data-sized="1"]{padding:0;overflow:hidden}',
     '.mms-skeleton[data-sized="1"] span{display:none}',
     /* A remembered box hides the three bars, so it gets its own activity: a slow
        sweep across the reserved area. Without it a card waiting its turn is an
        empty rectangle and reads as broken, not as busy. */
-    '.mms-skeleton[data-sized="1"]{background-image:linear-gradient(90deg,transparent 0%,var(--mms-bg-2) 50%,transparent 100%);background-size:220% 100%;background-repeat:no-repeat;animation:mms-sweep 1.6s linear infinite}',
-    '@keyframes mms-sweep{0%{background-position:140% 0}100%{background-position:-140% 0}}',
+    // The sweep is a compositor-only transform on a pseudo-element. Animating
+    // background-position repainted the whole reserved box on every frame for
+    // every queued card; translateX stays on the compositor and can be
+    // throttled/skipped for off-screen cards.
+    '.mms-skeleton[data-sized="1"]::before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,transparent 0%,var(--mms-bg-2) 50%,transparent 100%);transform:translateX(-100%);animation:mms-sweep 1.6s linear infinite;will-change:transform}',
+    '.mms-skeleton[data-sized="1"]::after{position:relative;z-index:1}',
+    '@keyframes mms-sweep{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}',
 
     /* error */
     '.mms-error{position:absolute;inset:0;display:none;flex-direction:column;gap:8px;padding:12px;overflow:auto;background:var(--mms-bg)}',
@@ -106,7 +111,7 @@
     '.mms-card[data-view="code"] .mms-float{position:static;margin:0 0 2px;opacity:1;transform:none;pointer-events:auto;justify-content:flex-end;border:0;background:transparent;box-shadow:none;padding:0 2px}',
     '.mms-card[data-view="code"] .mms-error{display:none}',
 
-    '@media (prefers-reduced-motion:reduce){.mms-skeleton span{animation:none}.mms-skeleton[data-sized="1"]{animation:none}[data-mms-overlay]{backdrop-filter:none}}'
+    '@media (prefers-reduced-motion:reduce){.mms-skeleton span{animation:none}.mms-skeleton[data-sized="1"]{animation:none}.mms-skeleton[data-sized="1"]::before{animation:none}[data-mms-overlay]{backdrop-filter:none}}'
   ].join('\n');
 
   function mountStyles() {

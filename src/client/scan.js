@@ -356,9 +356,13 @@
     function createRecord(record, block, fence) {
       // An over-long fence never renders or caches; hashing its whole raw text
       // would just repeat the cost the overLong gate exists to avoid.
+      var initialSource = fence.source;
+      if (!fence.overLong && MMS.layoutHints && typeof MMS.layoutHints.initialSource === 'function') {
+        initialSource = MMS.layoutHints.initialSource(fence.source);
+      }
       var key = fence.overLong
         ? MMS.key.sha1('overlong:' + fence.source.length + ':' + fence.source.slice(0, 128))
-        : keyFor(fence.source, block);
+        : keyFor(initialSource, block);
       var card = MMS.createCard(app, {
         key: key,
         source: fence.source,
@@ -532,7 +536,8 @@
             // skeleton's box here forced a layout read + style write that could
             // never be painted.
             var ok = card.showSvg(record.svg, record.renderId, {
-              clamped: !!record.clamped
+              clamped: !!record.clamped,
+              cacheId: record.key
             });
             if (ok) {
               blockRecord.shownSource = blockRecord.source;
@@ -936,7 +941,7 @@
           renderId: outcome.renderId,
           scopeHash: app.scopeHash()
         });
-        var injected = target.card.showSvg(outcome.svg, outcome.renderId, {});
+        var injected = target.card.showSvg(outcome.svg, outcome.renderId, { cacheId: job ? job.key : target.key });
         if (!injected) {
           app.stats.error('injection rejected');
           if (background) finishBackground('prerenderSkipped');

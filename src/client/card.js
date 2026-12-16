@@ -288,6 +288,118 @@
     verticalSource, preferVertical
   };
 
+  /**
+   * Layout hints: after the first fit we know whether a narrow column made a
+   * wide flowchart switch to TD. Remembering that per raw source lets the next
+   * mount (theme flip, re-render, reload) render the vertical source the first
+   * time instead of paying for a horizontal render that is thrown away.
+   * A manual toggle is pinned too, so a user's choice survives card rebuilds.
+   */
+  var layoutHintCache = new Map();
+  var layoutHintWrites = 0;
+  var LAYOUT_HINT_CACHE_MAX = 300;
+  var LAYOUT_HINT_ROWS_MAX = 200;
+
+  function layoutHintId(source) {
+    if (!MMS.key || typeof MMS.key.sha1 !== 'function') return '';
+    try { return MMS.key.sha1('layout:' + source); } catch (error) { return ''; }
+  }
+
+  function readLayoutHint(source) {
+    var id = layoutHintId(source);
+    if (!id) return null;
+    if (layoutHintCache.has(id)) return layoutHintCache.get(id);
+    var hint = null;
+    try {
+      var raw = MMS.readLs ? MMS.readLs(MMS.CONFIG.LS_LAYOUT_PREFIX + id.slice(0, 16)) : null;
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && (parsed.vert === 0 || parsed.vert === 1) && (parsed.manual === 0 || parsed.manual === 1)) {
+          hint = {
+            vert: parsed.vert === 1,
+            manual: parsed.manual === 1,
+            width: isFinite(parsed.width) && parsed.width > 0 ? Number(parsed.width) : 0,
+            w: isFinite(parsed.w) && parsed.w > 0 ? Number(parsed.w) : 0,
+            h: isFinite(parsed.h) && parsed.h > 0 ? Number(parsed.h) : 0
+          };
+        }
+      }
+    } catch (error) {
+      hint = null;
+    }
+    if (layoutHintCache.size >= LAYOUT_HINT_CACHE_MAX) {
+      layoutHintCache.delete(layoutHintCache.keys().next().value);
+    }
+    layoutHintCache.set(id, hint);
+    return hint;
+  }
+
+  function pruneLayoutHints() {
+    var ls = g.localStorage;
+    if (!ls) return;
+    try {
+      var rows = [];
+      var prefix = MMS.CONFIG.LS_LAYOUT_PREFIX;
+      for (var i = 0; i < ls.length; i += 1) {
+        var name = ls.key(i);
+        if (name && name.indexOf(prefix) === 0) {
+          var at = 0;
+          try { at = Number(JSON.parse(ls.getItem(name)).at) || 0; } catch (error) { at = 0; }
+          rows.push({ name: name, at: at });
+        }
+      }
+      if (rows.length <= LAYOUT_HINT_ROWS_MAX) return;
+      rows.sort(function (a, b) { return a.at - b.at; });
+      var doomed = rows.slice(0, rows.length - Math.floor(LAYOUT_HINT_ROWS_MAX * 0.75));
+      for (var j = 0; j < doomed.length; j += 1) ls.removeItem(doomed[j].name);
+    } catch (error) {
+      /* storage is only a hint */
+    }
+  }
+
+  function writeLayoutHint(source, hint) {
+    var id = layoutHintId(source);
+    if (!id) return;
+    var normalized = {
+      vert: hint && hint.vert ? 1 : 0,
+      manual: hint && hint.manual ? 1 : 0,
+      width: Math.round((hint && hint.width) || 0),
+      w: Math.round((hint && hint.w) || 0),
+      h: Math.round((hint && hint.h) || 0),
+      at: Date.now()
+    };
+    var memory = {
+      vert: normalized.vert === 1,
+      manual: normalized.manual === 1,
+      width: normalized.width,
+      w: normalized.w,
+      h: normalized.h
+    };
+    if (layoutHintCache.size >= LAYOUT_HINT_CACHE_MAX && !layoutHintCache.has(id)) {
+      layoutHintCache.delete(layoutHintCache.keys().next().value);
+    }
+    layoutHintCache.set(id, memory);
+    try {
+      if (MMS.writeLs) MMS.writeLs(MMS.CONFIG.LS_LAYOUT_PREFIX + id.slice(0, 16), JSON.stringify(normalized));
+    } catch (error) {
+      /* private mode: memory cache still works for this page */
+    }
+    layoutHintWrites += 1;
+    if (layoutHintWrites % 32 === 0) pruneLayoutHints();
+  }
+
+  /** Effective source for the very first cache-key computation of a card. */
+  function layoutInitialSource(source) {
+    var hint = readLayoutHint(source);
+    if (hint && hint.vert) {
+      var alternate = verticalSource(source);
+      if (alternate !== source) return alternate;
+    }
+    return source;
+  }
+
+  MMS.layoutHints = { read: readLayoutHint, write: writeLayoutHint, initialSource: layoutInitialSource };
+
   function createCard(app, fence) {
     var config = app.config;
     var stats = app.stats;
@@ -308,7 +420,9 @@
       canRotate: false,
       originalSize: null,
       colorsOn: true,
-      colorsBroken: false
+      colorsBroken: false,
+      hintApplied: false,
+      lastWidth: 0
     };
 
     var root = el('div', 'mms-card');
@@ -386,7 +500,16 @@
     function toggleLayout() {
       if (layoutButton.hidden || layoutButton.disabled) return false;
       state.manualLayout = true;
-      switchLayout(!state.vertical);
+      var target = !state.vertical;
+      var size = state.originalSize;
+      writeLayoutHint(card.source, {
+        vert: target,
+        manual: true,
+        width: state.lastWidth,
+        w: size ? size.w : 0,
+        h: size ? size.h : 0
+      });
+      switchLayout(target);
       return true;
     }
     function toggleColors() {
@@ -418,6 +541,7 @@
       app.retry(card);
     }
     function considerLayout(width, content) {
+      state.lastWidth = width;
       if (state.phase !== 'ready' || state.manualLayout || !state.canRotate || layoutButton.disabled) return;
       if (!state.vertical) state.originalSize = content;
       var size = state.originalSize;
@@ -427,7 +551,16 @@
       var source = card.source;
       requestAnimationFrame(function () {
         if (!disposed && root.isConnected && card.source === source && !state.manualLayout &&
-            !layoutButton.disabled && state.phase === 'ready' && vertical !== !!state.vertical) switchLayout(vertical);
+            !layoutButton.disabled && state.phase === 'ready' && vertical !== !!state.vertical) {
+          writeLayoutHint(card.source, {
+            vert: vertical,
+            manual: false,
+            width: width,
+            w: size.w,
+            h: size.h
+          });
+          switchLayout(vertical);
+        }
       });
     }
     if (state.rejectedDirectives) {
@@ -585,7 +718,7 @@
 
     function showSvg(svgString, renderId, meta) {
       try {
-        var result = app.sanitizer.inject(stage, svgString, renderId);
+        var result = app.sanitizer.inject(stage, svgString, renderId, meta && meta.cacheId);
         state.svgString = svgString;
         state.renderId = renderId;
         state.sanitized = result;
@@ -638,6 +771,14 @@
 
     function showError(message, retryable, detail) {
       if (state.vertical && !disposed) {
+        var failedSize = state.originalSize;
+        writeLayoutHint(card.source, {
+          vert: false,
+          manual: true,
+          width: state.lastWidth,
+          w: failedSize ? failedSize.w : 0,
+          h: failedSize ? failedSize.h : 0
+        });
         state.manualLayout = true;
         state.vertical = false;
         var failedSource = card.source;
@@ -693,7 +834,21 @@
         if (source !== card.source) {
           state.vertical = state.manualLayout = false;
           state.originalSize = null;
+          state.hintApplied = false;
           card.source = source;
+        }
+        if (!state.hintApplied) {
+          state.hintApplied = true;
+          var hint = readLayoutHint(source);
+          if (hint) {
+            if (hint.w > 0 && hint.h > 0) state.originalSize = { w: hint.w, h: hint.h };
+            if (hint.manual) {
+              state.manualLayout = true;
+              state.vertical = !!hint.vert;
+            } else if (hint.vert && verticalSource(source) !== source) {
+              state.vertical = true;
+            }
+          }
         }
         var alternate = verticalSource(source);
         state.canRotate = alternate !== source;
@@ -745,6 +900,12 @@
       },
       toggleColors: toggleColors,
       toggleLayout: toggleLayout,
+      pauseLayout: function () {
+        controller.pause();
+      },
+      resumeLayout: function () {
+        controller.resume();
+      },
       subscribe: function (listener) {
         if (typeof listener !== 'function') return function () {};
         controlListeners.push(listener);

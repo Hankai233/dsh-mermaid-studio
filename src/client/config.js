@@ -100,6 +100,8 @@
     IDB_VERSION: 1,
     IDB_STORE: 'diagrams',
     LS_VIEW_PREFIX: 'mms:view:',
+    /** Remembered layout choice per raw source: auto-vertical or manual pin. */
+    LS_LAYOUT_PREFIX: 'mms:layout:',
     LS_CONFIG_CACHE: LS_CACHE,
     CONFIG_GLOBAL: CONFIG_GLOBAL,
     /** Diagnostic build switch: dump the DOM contract to a JSON download. */

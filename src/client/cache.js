@@ -60,6 +60,16 @@
     var inflightGets = new Map();
     var closed = false;
     /**
+     * Access counters live in one small reserved record (`__mms_hits__`) in the
+     * same store, never in the SVG records. Bumping `lastUsed/hits` used to
+     * read + rewrite the whole multi-hundred-KB record for every L2 hit; now a
+     * batched flush reads and writes only this compact map. `readAll()` strips
+     * it out so byte accounting and eviction still see diagram records only.
+     */
+    var META_KEY = '__mms_hits__';
+    var META_MAX = 2000;
+    var hitMeta = new Map();
+    /**
      * Running total of `record.bytes` in L2, kept in memory instead of measured
      * from the store. `null` = not loaded yet.
      *
@@ -193,27 +203,67 @@
 
     function rememberHit(key, record) {
       if (closed) return;
-      hitUpdates.set(key, { lastUsed: Date.now(), hits: (record.hits || 0) + 1 });
+      var known = hitMeta.get(key);
+      var baseHits = Math.max(record.hits || 0, known ? known.hits || 0 : 0);
+      var patch = { lastUsed: Date.now(), hits: baseHits + 1 };
+      hitMeta.set(key, patch);
+      hitUpdates.set(key, patch);
       if (flushTimer) return;
       flushTimer = setTimeout(function () {
         flushTimer = null;
         var batch = hitUpdates;
         hitUpdates = new Map();
         tx('readwrite', function (store) {
-          batch.forEach(function (patch, targetKey) {
-            var get = store.get(targetKey);
-            get.onsuccess = function () {
-              var found = get.result;
-              if (!found) return;
-              found.lastUsed = patch.lastUsed;
-              found.hits = patch.hits;
-              store.put(found);
-            };
-          });
+          var get = store.get(META_KEY);
+          get.onsuccess = function () {
+            var existing = get.result;
+            var entries = {};
+            if (existing && existing.entries && typeof existing.entries === 'object') {
+              for (var name in existing.entries) {
+                if (!Object.prototype.hasOwnProperty.call(existing.entries, name)) continue;
+                var entry = existing.entries[name];
+                if (entry && typeof entry.lastUsed === 'number') {
+                  entries[name] = { lastUsed: entry.lastUsed, hits: entry.hits || 0 };
+                }
+              }
+            }
+            batch.forEach(function (patch, targetKey) {
+              var current = entries[targetKey];
+              if (!current || patch.lastUsed >= current.lastUsed) {
+                entries[targetKey] = { lastUsed: patch.lastUsed, hits: patch.hits };
+              }
+            });
+            var names = Object.keys(entries);
+            if (names.length > META_MAX) {
+              names.sort(function (a, b) { return entries[a].lastUsed - entries[b].lastUsed; });
+              while (names.length > META_MAX) delete entries[names.shift()];
+            }
+            store.put({ key: META_KEY, kind: 'meta', entries: entries, bytes: 0 });
+          };
+          return true;
         }).catch(function () {
           /* a missed usage bump costs an eviction decision, not correctness */
         });
       }, 800);
+    }
+
+    function absorbMeta(record) {
+      if (!record || !record.entries || typeof record.entries !== 'object') return;
+      for (var key in record.entries) {
+        if (!Object.prototype.hasOwnProperty.call(record.entries, key)) continue;
+        var entry = record.entries[key];
+        if (!entry || typeof entry.lastUsed !== 'number') continue;
+        var known = hitMeta.get(key);
+        if (!known || entry.lastUsed > known.lastUsed || (entry.lastUsed === known.lastUsed && (entry.hits || 0) > (known.hits || 0))) {
+          hitMeta.set(key, { lastUsed: entry.lastUsed, hits: entry.hits || 0 });
+        }
+      }
+    }
+
+    function effectiveLastUsed(record) {
+      var known = record && hitMeta.get(record.key);
+      var base = (record && record.lastUsed) || 0;
+      return known && known.lastUsed > base ? known.lastUsed : base;
     }
 
     function l1Get(key) {
@@ -375,6 +425,18 @@
     function readAll() {
       return tx('readonly', function (store) {
         return requestAsPromise(store.getAll());
+      }).then(function (list) {
+        if (!list) return list;
+        var records = [];
+        for (var i = 0; i < list.length; i += 1) {
+          var record = list[i];
+          if (record && record.key === META_KEY) {
+            absorbMeta(record);
+            continue;
+          }
+          records.push(record);
+        }
+        return records;
       });
     }
 
@@ -465,6 +527,7 @@
           return false;
         });
         if (!doomed.length) return 0;
+        for (var d = 0; d < doomed.length; d += 1) hitMeta.delete(doomed[d].key);
         var freed = 0;
         for (var i = 0; i < doomed.length; i += 1) freed += doomed[i].bytes || 0;
         return removeKeys(doomed.map(function (r) {
@@ -508,7 +571,7 @@
             }
             var target = cap * 0.9;
             var sorted = list.slice().sort(function (a, b) {
-              return (a.lastUsed || 0) - (b.lastUsed || 0);
+              return effectiveLastUsed(a) - effectiveLastUsed(b);
             });
             var doomed = [];
             while (exact > target && sorted.length) {
@@ -536,7 +599,7 @@
       return allRecords().then(function (list) {
         if (!list.length) return false;
         var sorted = list.slice().sort(function (a, b) {
-          return (a.lastUsed || 0) - (b.lastUsed || 0);
+          return effectiveLastUsed(a) - effectiveLastUsed(b);
         });
         var count = Math.max(1, Math.floor(sorted.length * share));
         var batch = sorted.slice(0, count);
@@ -558,6 +621,7 @@
     function clear() {
       l1Clear();
       cancelHitFlush();
+      hitMeta.clear();
       if (!g.indexedDB) {
         totalBytes = 0;
         return Promise.resolve(false);
@@ -580,6 +644,7 @@
     function dropDatabase() {
       l1Clear();
       cancelHitFlush();
+      hitMeta.clear();
       closed = true;
       inflightGets.clear();
       if (!g.indexedDB) {
@@ -718,5 +783,5 @@
   }
 
   MMS.createCache = createCache;
-  MMS.cacheInternal = { byteLength: byteLength, fontsSettled: fontsSettled };
+  MMS.cacheInternal = { byteLength: byteLength, fontsSettled: fontsSettled, META_KEY: '__mms_hits__' };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -67,16 +67,28 @@
     var releaseWatch = null;
     var resizeObserver = null;
     var disposed = false;
+    var paused = false;
+    var cachedSvg = null;
+    var cachedContent = null;
+    /** Last fitted view box: pan/zoom reads it instead of forcing layout per pointermove. */
+    var lastView = null;
+    var wheelFrame = 0;
+    var wheelPending = null;
 
     function contentSize() {
       var svg = stage.firstElementChild;
       if (!svg) return { w: 0, h: 0 };
+      if (svg === cachedSvg && cachedContent) return cachedContent;
       // Prefer the authored viewBox: getBBox depends on layout having happened,
       // which is exactly what fit runs before.
       var viewBox = svg.getAttribute('viewBox');
       if (viewBox) {
         var parts = viewBox.split(/[\s,]+/).map(Number);
-        if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) return { w: parts[2], h: parts[3] };
+        if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+          cachedSvg = svg;
+          cachedContent = { w: parts[2], h: parts[3] };
+          return cachedContent;
+        }
       }
       var box = null;
       try {
@@ -91,7 +103,9 @@
         w = w || rect.width;
         h = h || rect.height;
       }
-      return { w: Math.max(1, w || 1), h: Math.max(1, h || 1) };
+      cachedSvg = svg;
+      cachedContent = { w: Math.max(1, w || 1), h: Math.max(1, h || 1) };
+      return cachedContent;
     }
 
     function viewSize() {
@@ -184,6 +198,7 @@
     }
 
     function fit(mode) {
+      if (paused || !stage.firstElementChild) return false;
       var view = viewSize();
       var content = contentSize();
       if (!view.w || !view.h) {
@@ -213,6 +228,7 @@
       state.y = clipped ? 0 : (view.h - content.h * s) / 2;
       state.mode = mode;
       state.fitted = true;
+      lastView = { w: view.w, h: view.h };
       apply();
       return true;
     }
@@ -247,7 +263,7 @@
     }
 
     function clampPan() {
-      var view = viewSize();
+      var view = lastView || viewSize();
       var content = contentSize();
       var w = content.w * state.s;
       var h = content.h * state.s;
@@ -310,9 +326,29 @@
       }
       if (zoomIntent || alwaysZoom) {
         event.preventDefault();
+        if (wheelFrame) {
+          // More wheel events before the next frame: combine the deltas and
+          // keep the latest pointer anchor, then apply once in the frame.
+          if (!wheelPending) wheelPending = { deltaY: 0, x: event.clientX, y: event.clientY };
+          wheelPending.deltaY += event.deltaY;
+          wheelPending.x = event.clientX;
+          wheelPending.y = event.clientY;
+          return;
+        }
+        // The first event applies synchronously so a single notch feels
+        // immediate (and synchronous harness assertions still hold).
         var rect = viewport.getBoundingClientRect();
         var factor = Math.exp(-event.deltaY * WHEEL_FACTOR);
         zoomAt(event.clientX - rect.left, event.clientY - rect.top, factor);
+        var raf = g.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+        wheelFrame = raf(function () {
+          wheelFrame = 0;
+          var pending = wheelPending;
+          wheelPending = null;
+          if (!pending || disposed) return;
+          var frameRect = viewport.getBoundingClientRect();
+          zoomAt(pending.x - frameRect.left, pending.y - frameRect.top, Math.exp(-pending.deltaY * WHEEL_FACTOR));
+        });
       }
     }
 
@@ -425,6 +461,12 @@
     if (typeof g.ResizeObserver === 'function') {
       resizeObserver = new g.ResizeObserver(function () {
         if (disposed) return;
+        // Any size change invalidates the cached boxes; pause means the
+        // fullscreen overlay is covering this card and it should do no fit work.
+        lastView = null;
+        cachedSvg = null;
+        cachedContent = null;
+        if (paused || !stage.firstElementChild) return;
         if (!state.fitted && state.mode !== 'custom') fit(state.mode);
         else if (state.mode === 'width' || state.mode === 'page') fit(state.mode);
       });
@@ -446,8 +488,29 @@
         return { x: state.x, y: state.y, s: state.s, mode: state.mode };
       },
       apply: apply,
+      pause: function () {
+        paused = true;
+        if (wheelFrame) {
+          var cancelWheel = g.cancelAnimationFrame || clearTimeout;
+          cancelWheel(wheelFrame);
+          wheelFrame = 0;
+          wheelPending = null;
+        }
+      },
+      resume: function () {
+        if (!paused) return;
+        paused = false;
+        lastView = null;
+        if (state.mode === 'width' || state.mode === 'page' || !state.fitted) fit(state.mode === 'custom' ? 'page' : state.mode);
+      },
       dispose: function () {
         disposed = true;
+        if (wheelFrame) {
+          var cancelWheel = g.cancelAnimationFrame || clearTimeout;
+          cancelWheel(wheelFrame);
+          wheelFrame = 0;
+          wheelPending = null;
+        }
         dropReleaseWatch();
         if (pendingFrame) {
           var cancel = g.cancelAnimationFrame || clearTimeout;

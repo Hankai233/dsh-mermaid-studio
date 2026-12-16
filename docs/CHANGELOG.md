@@ -59,6 +59,7 @@
 | 2026-12-15 | 交互 | 全屏预览改为铺满标题栏以下的窗口，去掉模态边框与留白，画布随窗口自适应 | `488ce40` |
 | 2026-12-15 | 文档 / 发布 | README 双语补充全屏布局说明并更新测试记录；0.3.2 发到 npm（推送 tag `v0.3.2` 触发 GitHub Actions，run `49566010734`；Trusted Publishing + provenance） | `b9e4639` |
 | 2026-12-16 | 修复 / 性能 | 修复渲染调度、治理键剥离与消毒作用域隐患，优化流式输出、主题切换、预渲染与缓存路径占用 | — |
+| 2026-12-16 | 性能（第二批） | 布局方向记忆、L1 消毒模板缓存、视口/全屏/骨架动画优化、L2 访问元数据拆分 | — |
 
 ## [未发布]
 
@@ -80,10 +81,15 @@
 - 2026-12-16 · **预渲染门控收紧。** 增加宿主 DOM 活动静默门槛（流式输出期间不预渲染）、rIC 回调 `didTimeout` 时不启动、`cache.get` 异步返回后重新校验目标/key/队列/activity；按最近视口距离选目标而不是 DOM 顺序第一张，远处卡片每个静默窗口最多预渲染一张，视口附近不受此限。修复 `schedulePrerender` 的 TOCTOU 重复渲染。（`src/client/scan.js`）
 - 2026-12-16 · **缓存与渲染尾部开销。** `cache.get` 对同一 key 的并发 L2 读取共享一个 in-flight Promise；`sweep()` 复用本次全量读取写入 `totalBytes`，首次 `put` 不再第二次 `getAll()`；只有配额错误才驱逐半库；缓存记录不再持久化无人读取的 `source`。`cleanupTemp` 改遍历 `body.children` 而不再每次渲染做全文档 `[id^=…]` 扫描；渲染完成不再同步 `getBBox()`，尺寸取 viewBox/属性；缓存命中不再先为骨架读布局；`sizes.set` 相同宽高跳过写 localStorage。（`src/client/cache.js`、`src/client/render.js`、`src/client/scan.js`、`src/client/sizes.js`）
 - 2026-12-16 · **自动纵排第二遍渲染不再用骨架遮住已显示的横图。** `onStart` 仅在卡片非 ready 或源码已变化时切 `showRendering()`；旧图保留到纵版 SVG 就绪后原位替换。（`src/client/scan.js`）
+- 2026-12-16 · **布局方向记忆：宽流程图第二次挂载直接渲染纵版，手动选择跨重建保留。** 首次自动从 LR 切到 TD 后，按原源码哈希把方向、当时列宽和横向自然尺寸写入 `mms:layout:` 提示（内存 LRU 300 条 + localStorage 上限 200 行）；下次建卡在第一次算 key 前应用提示，直接渲染 TD 并保留横向尺寸用于宽度变化时自动恢复。手动切纵排/横排或纵排渲染失败会写成 manual pin，重建卡片不再被自动逻辑改回；卸载由既有 `mms:*` 清理覆盖。（`src/client/card.js`、`src/client/scan.js`、`src/client/config.js`）
+- 2026-12-16 · **L1 命中复用页内“已消毒模板”。** `sanitize.inject` 接受可选模板 id（缓存 key）：首次消毒后把游离文档里的已过滤根节点放进有界 LRU（最多 12 份、按 SVG 文本 3MB 上限），同页后续命中只 `importNode` 克隆，不再重复 DOMParser、白名单遍历和 CSSOM 重建；首次从 L2 读回的记录仍按不可信输入重新消毒。Chromium 实测 164KB / 120 节点复杂图：完整消毒注入 13.9ms → 模板命中 0.7–0.8ms。（`src/client/sanitize.js`、`src/client/card.js`、`src/client/scan.js`）
+- 2026-12-16 · **视口、全屏与骨架动画减负。** 全屏 `open()` 删除同步 `fitPage()`，只在下一帧适应一次；全屏期间暂停卡片自己的 ResizeObserver/fit，关闭后恢复。视口控制器缓存 content 尺寸与最近一次 fit 的 view 尺寸（RO 时失效），拖拽每帧不再重复解析 viewBox/读 `clientWidth`；滚轮首个事件仍同步响应，同帧后续事件合并为一次 rAF `zoomAt`。未显示 SVG 的占位卡不再空跑 fit。骨架预留态的扫光由逐帧 `background-position` 重绘改为伪元素 `translateX` 合成器动画。（`src/client/viewport.js`、`src/client/viewer.js`、`src/client/card.js`、`src/client/styles.js`）
+- 2026-12-16 · **L2 访问计数拆到独立小记录，命中不再重写整条 SVG。** 之前每次 L2 命中后 800ms 会把整条记录（完整 SVG）`get` 出来更新 `lastUsed/hits` 再 `put` 回去；现在只在一个保留键 `__mms_hits__` 的紧凑元数据记录里合并更新（上限 2000 条），`readAll()` 自动剥离它，不进入字节统计/淘汰候选；淘汰排序用元数据后的有效 `lastUsed`。无需升级 IndexedDB 版本，旧记录直接兼容。（`src/client/cache.js`）
 
 ### 测试
 
 - 2026-12-16 · **回归用例 104 → 117。** 新增覆盖：`init`/`initialize`/无冒号、BOM/前导空行/frontmatter flow map 的治理键剥离；`:not(renderId)` 作用域、非法 `renderId`、带点 id 的 `<use>` 循环、未列出的 `fe*` 元素；并发缓存读取去重与 `sweep` 复用总量；`dropBackground` 通知与 `reset` 立即释放槽位；后台任务被丢弃后预渲染继续、过期 job 结果不注入不缓存、`rerenderAll` 跳过离屏卡片。（`test/fence.test.mjs`、`test/sanitize.test.mjs`、`test/queue.test.mjs`、`test/cache.test.mjs`、`test/scan-maps.test.mjs`）
+- 2026-12-16 · **回归用例 117 → 122。** 新增 `test/layout-hints.test.mjs` 覆盖自动纵排提示、手动横排 pin 与非旋转源码；sanitize 测试新增模板命中不重复解析、字符串变化重新消毒；cache 测试新增 L2 命中只写紧凑 meta 记录且不改 SVG 记录；全屏控件测试的 fit 次数断言更新为“下一帧一次”，对应删除同步 fit。（`test/layout-hints.test.mjs`、`test/sanitize.test.mjs`、`test/cache.test.mjs`、`test/fullscreen-controls.test.mjs`）
 
 ## 0.3.2 - 2026-12-15
 

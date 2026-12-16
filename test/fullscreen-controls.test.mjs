@@ -343,7 +343,9 @@ test('fullscreen follows card layout, colour and visibility changes', async () =
   const colors = overlay.querySelector('.mms-colors');
   const stage = overlay.querySelector('.mms-stage');
   assert.equal(stage.firstElementChild.getAttribute('data-version'), 'horizontal');
-  assert.equal(controller.fitCalls, 2);
+  // One fit, in the frame after insertion: the old synchronous fitPage() in
+  // open() was removed so opening the overlay does not force layout twice.
+  assert.equal(controller.fitCalls, 1);
 
   card.controls.layout.disabled = true;
   card.emit('controls');
@@ -357,9 +359,9 @@ test('fullscreen follows card layout, colour and visibility changes', async () =
   assert.equal(layout.disabled, false);
   assert.equal(layout.textContent, '恢复横排');
   assert.equal(stage.firstElementChild.getAttribute('data-version'), 'vertical');
-  assert.equal(controller.fitCalls, 2);
+  assert.equal(controller.fitCalls, 1);
   env.flushFrames();
-  assert.equal(controller.fitCalls, 3);
+  assert.equal(controller.fitCalls, 2);
 
   card.setSvg('vertical-original');
   card.controls.colors.pressed = false;
@@ -370,7 +372,7 @@ test('fullscreen follows card layout, colour and visibility changes', async () =
   assert.equal(colors.getAttribute('aria-pressed'), 'false');
   assert.equal(colors.title, '按节点含义和流程结构配色，保留手写样式');
   assert.equal(stage.firstElementChild.getAttribute('data-version'), 'vertical-original');
-  assert.equal(controller.fitCalls, 3);
+  assert.equal(controller.fitCalls, 2);
   assert.equal(env.timers.size, 1);
 
   card.controls.colors.hidden = true;
@@ -458,6 +460,6 @@ test('colour refresh still updates the displayed SVG while a replacement is pend
   assert.equal(colors.textContent, '自动配色');
   assert.equal(colors.getAttribute('aria-pressed'), 'false');
   assert.equal(stage.firstElementChild.getAttribute('data-version'), 'old-unpainted');
-  assert.equal(controller.fitCalls, 2);
+  assert.equal(controller.fitCalls, 1);
   viewer.close();
 });
