@@ -51,6 +51,7 @@
   function createCache(options) {
     var stats = options.stats;
     var config = options.config;
+    var log = options.logger || null;
     var l1 = new Map();
     var l2Available = null; // null = not tried yet, true/false after open
     var dbPromise = null;
@@ -97,6 +98,14 @@
       if (warned) return;
       warned = true;
       if (stats) stats.cacheError += 1;
+      if (log && typeof log.warn === 'function') {
+        try {
+          log.warn('cache.degraded', 'IndexedDB 缓存不可用，已降级为内存缓存', null, error);
+          return;
+        } catch (ignored) {
+          /* logging is not guaranteed either: fall back below */
+        }
+      }
       try {
         console.warn('[mms] cache degraded to memory:', error && error.message);
       } catch (ignored) {

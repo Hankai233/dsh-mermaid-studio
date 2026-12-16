@@ -21,6 +21,16 @@
   'use strict';
   var MMS = g.__MMS__ || (g.__MMS__ = {});
 
+  function logEvent(app, level, event, message, data, error) {
+    var log = app && app.logger;
+    if (!log || typeof log[level] !== 'function') return;
+    try {
+      log[level](event, message, data, error);
+    } catch (ignored) {
+      /* logging must never interrupt card rendering */
+    }
+  }
+
   function el(tag, className, text) {
     var node = g.document.createElement(tag);
     if (className) node.className = className;
@@ -746,16 +756,25 @@
         notifyControls('ready');
         return true;
       } catch (error) {
+        var cacheKey = meta && meta.cacheId ? meta.cacheId : key;
         if (error && error.name === 'SanitizeError') {
           if (error.kind === 'parse') {
             // Not a security event: the markup itself did not parse. Saying
             // "blocked content" here would point the user at the wrong problem.
             stats.sanitizeParseFail += 1;
+            logEvent(app, 'error', 'render.inject.parse-failed', 'Mermaid 渲染结果无法解析', {
+              key: cacheKey,
+              renderId: renderId
+            }, error);
             showError('图表标记无法解析', true, error.message);
             stats.publish();
             return false;
           }
           stats.sanitizeRejected += 1;
+          logEvent(app, 'error', 'render.sanitize.rejected', 'Mermaid 渲染结果包含被阻止的内容', {
+            key: cacheKey,
+            renderId: renderId
+          }, error);
           showError('渲染结果包含被阻止的内容', false, error.message);
           stats.publish();
           // Self-heal: the fence itself is fine, only the stored copy was
@@ -764,6 +783,10 @@
           flash('已阻止缓存中的可疑内容，正在重新渲染');
           return false;
         }
+        logEvent(app, 'error', 'render.inject.failed', 'Mermaid 图表注入失败', {
+          key: cacheKey,
+          renderId: renderId
+        }, error);
         showError('图表注入失败', true, error && error.message);
         return false;
       }
@@ -813,14 +836,25 @@
 
     function doExportSvg() {
       if (state.phase !== 'ready' || !stage.firstElementChild) {
+        logEvent(app, 'warn', 'export.skipped', '图表尚未渲染完成', { surface: 'card', key: key });
         flash('图表尚未渲染完成');
         return;
       }
-      try {
-        app.exporter.exportVector(stage.firstElementChild, key);
-        flash('已导出 SVG');
-      } catch (error) {
+      function onFailure(error) {
         flash('导出失败：' + ((error && error.message) || '未知错误'));
+      }
+      try {
+        var pending = app.exporter.exportVector(stage.firstElementChild, key);
+        if (pending && typeof pending.then === 'function') {
+          pending.then(function () {
+            flash('已导出 SVG');
+          }, onFailure);
+        } else {
+          flash('已导出 SVG');
+        }
+      } catch (error) {
+        logEvent(app, 'error', 'export.ui.error', '导出 SVG 时发生异常', { surface: 'card', key: key }, error);
+        onFailure(error);
       }
     }
 

@@ -30,6 +30,7 @@ const OUT = path.join(ROOT, 'lib');
 
 const CHUNKS = [
   'config.js',
+  'logger.js',
   'stats.js',
   'sizes.js',
   'fence.js',

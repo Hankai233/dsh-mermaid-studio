@@ -22,10 +22,12 @@
 (function (g) {
   'use strict';
   var MMS = g.__MMS__ || (g.__MMS__ = {});
+  var NOOP_LOGGER = { debug: function () {}, info: function () {}, warn: function () {}, error: function () {} };
 
   function createQueue(options) {
     var renderer = options.renderer;
     var stats = options.stats;
+    var log = options.logger || MMS.noopLogger || NOOP_LOGGER;
     var timeoutMs = options.timeoutMs || MMS.CONFIG.RENDER_TIMEOUT_MS;
     var onOutcome = options.onOutcome || function () {};
 
@@ -66,10 +68,15 @@
       if (consecutiveTimeouts >= 2 && !breakerOpen) {
         breakerOpen = true;
         if (stats) stats.queueBreaker = 1;
+        log.warn('render.breaker.open', '连续渲染超时，已暂停渲染队列', {
+          consecutiveTimeouts: consecutiveTimeouts,
+          queued: pending.length
+        });
         try {
           onOutcome({ type: 'breaker', queueLength: pending.length });
         } catch (error) {
           if (stats) stats.error('onOutcome: ' + error.message);
+          log.error('render.outcome-listener.error', '处理断路器回调失败', { queued: pending.length }, error);
         }
         // An open breaker must not strand the work already queued behind it.
         settlePending();
@@ -102,6 +109,12 @@
      */
     function settleBlocked(job) {
       if (!job) return;
+      log.warn('render.skipped', '渲染断路器已打开，跳过排队任务', {
+        uid: job.uid,
+        key: job.key,
+        background: !!job.background,
+        breaker: true
+      });
       try {
         onOutcome({
           type: 'timeout',
@@ -113,6 +126,7 @@
         });
       } catch (error) {
         if (stats) stats.error('onOutcome: ' + error.message);
+        log.error('render.outcome-listener.error', '处理跳过任务的回调失败', { uid: job.uid }, error);
       }
     }
 
@@ -126,10 +140,21 @@
 
     function start(job) {
       running = job;
+      var source = job.source || '';
+      var meta = {
+        uid: job.uid,
+        key: job.key,
+        background: !!job.background,
+        theme: job.theme,
+        chars: source.length,
+        lines: source ? source.split('\n').length : 0
+      };
+      log.debug('render.start', '开始渲染 Mermaid', meta);
       try {
         if (job.uid && typeof job.onStart === 'function') job.onStart();
       } catch (error) {
         if (stats) stats.error('onStart: ' + error.message);
+        log.error('render.start-listener.error', '渲染开始回调失败', meta, error);
       }
 
       var startedAt = now();
@@ -155,13 +180,19 @@
           // settles, before the queue hands the slot on. Without this the perf
           // ledger has no samples and every "it is slow" report is a guess.
           if (stats && typeof stats.noteRender === 'function') {
-            var source = job.source || '';
             stats.noteRender(lastDurationMs, {
               lines: source ? source.split('\n').length : 0,
               chars: source.length,
               background: !!job.background
             });
           }
+          log.debug('render.ready', 'Mermaid 渲染完成', {
+            uid: job.uid,
+            key: job.key,
+            background: !!job.background,
+            renderId: payload && payload.renderId,
+            ms: Math.round(lastDurationMs)
+          });
         }
         if (kind === 'ready') noteSuccess();
         try {
@@ -177,6 +208,7 @@
           });
         } catch (error) {
           if (stats) stats.error('onOutcome: ' + error.message);
+          log.error('render.outcome-listener.error', '处理渲染结果回调失败', meta, error);
         }
         // Close the attribution window only after the outcome handler has run:
         // for a ready result that handler synchronously sanitises, injects,
@@ -234,6 +266,12 @@
         if (settled) return;
         timedOut = true;
         if (stats) stats.note('timeoutCount');
+        log.warn('render.timeout', 'Mermaid 渲染超时', {
+          uid: job.uid,
+          key: job.key,
+          background: !!job.background,
+          timeoutMs: timeoutMs
+        });
         // A background job must never feed the breaker: two stuck prerenders
         // would otherwise lock out every render the user can actually see.
         if (!job.background) noteTimeout();
@@ -243,10 +281,17 @@
           if (settled) return;
           isolated = true;
           if (stats) stats.note('renderIsolated');
+          log.warn('render.abandoned', 'Mermaid 渲染未在时限内结束，已放弃旧引擎实例', {
+            uid: job.uid,
+            key: job.key,
+            background: !!job.background,
+            timeoutMs: timeoutMs * 2
+          });
           try {
             renderer.reset();
           } catch (error) {
             if (stats) stats.error('renderer reset failed: ' + error.message);
+            log.error('render.reset.error', '重建 Mermaid 引擎失败', meta, error);
           }
           releaseSlot();
         }, timeoutMs);
@@ -261,6 +306,7 @@
           });
         } catch (error) {
           if (stats) stats.error('onOutcome: ' + error.message);
+          log.error('render.outcome-listener.error', '处理超时回调失败', meta, error);
         }
       }, timeoutMs);
 
@@ -277,6 +323,7 @@
             return;
           }
           if (stats) stats.note('errorCount');
+          log.error('render.error', 'Mermaid 渲染失败', meta, error);
           finish('error', { error: error });
         }
       );
@@ -340,6 +387,7 @@
         job.onDrop();
       } catch (error) {
         if (stats) stats.error('onDrop: ' + error.message);
+        log.error('render.drop-listener.error', '渲染丢弃回调失败', { uid: job.uid, key: job.key }, error);
       }
     }
 
@@ -425,6 +473,7 @@
         control.settleForReset();
       }
       renderer.reset();
+      log.info('render.reset', '渲染器已重置', { queued: abandoned.length });
     }
 
     /**
@@ -434,6 +483,7 @@
      */
     function dispose() {
       breakerOpen = true;
+      var hadActive = !!activeControl;
       var abandoned = pending;
       pending = [];
       for (var i = 0; i < abandoned.length; i += 1) {
@@ -449,6 +499,7 @@
         activeControl = null;
         control.settleForReset();
       }
+      log.debug('render.dispose', '渲染队列已卸载', { queued: abandoned.length, hadActive: hadActive });
     }
 
     return {

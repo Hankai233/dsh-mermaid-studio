@@ -23,6 +23,7 @@ English | [中文](README.md)
 - **Automatic colors**: Flowcharts use English and Chinese labels, connections and groups to select light or dark theme colors. Authored styles take priority. The `自动配色` button toggles colors for the current diagram, and the same switch appears in fullscreen.
 - **Fullscreen**: a CSS overlay, not the system F11. It fills the entire window below the host title bar, with no outer backdrop, border or rounded corners, and the canvas refits and re-centres as the window resizes. Esc closes it and focus returns to the trigger; the zoom percentage is editable. The floating toolbar also switches layout and automatic colors and keeps zoom, export and exit controls. See below for the controls and their states.
 - **Export**: SVG only, serialised from the filtered tree.
+- **Logging**: rendering, injection and SVG export report `debug` / `warn` / `error` through Cordis's `ctx.logger('dsh-mermaid-studio')`; successful renders and exports are debug, while failures, timeouts and breaker events are warn/error. The last 200 structured records stay in memory and are available from `__mmsDebug.logs()`; diagram source and SVG text are never logged.
 - **Theme**: always follows the host's light/dark mode, with separate cache entries for each.
 
 ### Color and layout controls in fullscreen
@@ -123,7 +124,7 @@ npm run build
 npm test
 ```
 
-`npm test` currently runs 131 tests, all passing. They cover fence detection and directive stripping, caching and keys (pipeline version, effective config/font, deferred write after fonts load, expired-entry cleanup and L2 access metadata), SVG sanitising and template reuse, the render queue/breaker and uninstall cleanup, adaptive height and remembered layout direction, streaming child-node fallback, semantic palette contrast, viewport dragging, and the fullscreen controls, pause/resume, error teardown and layout. Fullscreen regressions live in [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs) and [`test/fullscreen-layout.test.mjs`](test/fullscreen-layout.test.mjs):
+`npm test` currently runs 139 tests, all passing. They cover fence detection and directive stripping, caching and keys (pipeline version, effective config/font, deferred write after fonts load, expired-entry cleanup and L2 access metadata), SVG sanitising and template reuse, the render queue/breaker and uninstall cleanup, adaptive height and remembered layout direction, streaming child-node fallback, semantic palette contrast, viewport dragging, the logger component (Cordis forwarding, console fallback, bounded log ring, render/export records, source/SVG redaction and Host injection logs), and the fullscreen controls, pause/resume, error teardown and layout. Fullscreen regressions live in [`test/fullscreen-controls.test.mjs`](test/fullscreen-controls.test.mjs) and [`test/fullscreen-layout.test.mjs`](test/fullscreen-layout.test.mjs):
 
 - The fullscreen toolbar has the same layout and color buttons as the card. Clicking them invokes the card's actions, and their text, disabled state and visibility follow the card.
 - After a layout change re-renders, fullscreen replaces the SVG and fits the page again. A color toggle refreshes the displayed SVG without refitting.

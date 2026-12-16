@@ -18,7 +18,11 @@
 
   function boot() {
     if (!g.__ModuleLoader__ || typeof g.__ModuleLoader__.load !== 'function') {
-      console.error('[mms] __ModuleLoader__ unavailable; client half not registered');
+      if (MMS && typeof MMS.createLogger === 'function') {
+        MMS.createLogger(null, { name: ID }).error('lifecycle.boot.error', '__ModuleLoader__ unavailable; client half not registered');
+      } else {
+        console.error('[mms] __ModuleLoader__ unavailable; client half not registered');
+      }
       return;
     }
 
@@ -33,7 +37,8 @@
           try {
             instance.dispose();
           } catch (error) {
-            console.error('[mms] dispose failed:', error);
+            if (instance.logger) instance.logger.error('lifecycle.dispose.error', 'dispose failed', null, error);
+            else console.error('[mms] dispose failed:', error);
           }
           instance = null;
         }
@@ -54,11 +59,13 @@
         }
 
         function begin(ctx) {
+          var log = MMS && typeof MMS.createLogger === 'function' ? MMS.createLogger(ctx, { name: ID }) : null;
           try {
             instance = MMS.createApp(ctx);
             instance.start();
           } catch (error) {
-            console.error('[mms] start failed:', error);
+            if (log) log.error('lifecycle.start.error', '插件启动失败', null, error);
+            else console.error('[mms] start failed:', error);
             instance = null;
           }
         }

@@ -11,6 +11,7 @@
 (function (g) {
   'use strict';
   var MMS = g.__MMS__ || (g.__MMS__ = {});
+  var NOOP_LOGGER = { debug: function () {}, info: function () {}, warn: function () {}, error: function () {} };
 
   var FALLBACK_FONT = '"Maple Mono NF CN", ui-monospace, SFMono-Regular, Menlo, monospace';
 
@@ -102,6 +103,7 @@
 
   function createExporter(options) {
     var stats = options && options.stats;
+    var log = (options && options.logger) || MMS.noopLogger || NOOP_LOGGER;
 
     function noteExport() {
       if (stats) stats.note('exportCount');
@@ -109,10 +111,24 @@
 
     /** @returns {Promise<{name: string}>} */
     function exportVector(svg, hash) {
-      var text = serializeSvg(svg);
-      download(new Blob([text], { type: 'image/svg+xml;charset=utf-8' }), filename('svg', hash));
-      noteExport();
-      return Promise.resolve({ name: filename('svg', hash), kind: 'svg' });
+      var name = 'mermaid-diagram.svg';
+      try {
+        name = filename('svg', hash);
+        log.debug('export.start', '开始导出 SVG', { format: 'svg', name: name });
+        var text = serializeSvg(svg);
+        var blob = new Blob([text], { type: 'image/svg+xml;charset=utf-8' });
+        download(blob, name);
+        noteExport();
+        log.debug('export.ready', 'SVG 已导出', {
+          format: 'svg',
+          name: name,
+          bytes: blob && typeof blob.size === 'number' ? blob.size : text.length
+        });
+        return Promise.resolve({ name: name, kind: 'svg' });
+      } catch (error) {
+        log.error('export.error', '导出 SVG 失败', { format: 'svg', name: name }, error);
+        return Promise.reject(error);
+      }
     }
 
     return {

@@ -12,6 +12,7 @@
 (function (g) {
   'use strict';
   var MMS = g.__MMS__ || (g.__MMS__ = {});
+  var NOOP_LOGGER = { debug: function () {}, info: function () {}, warn: function () {}, error: function () {} };
 
   /**
    * Flowcharts are text-heavy, so they always render with a CJK-capable UI stack
@@ -128,6 +129,7 @@
 
   function createRenderer(options) {
     var stats = options && options.stats;
+    var log = (options && options.logger) || MMS.noopLogger || NOOP_LOGGER;
     var mermaid = null;
     var version = 'unknown';
     var seq = 0;
@@ -137,6 +139,7 @@
         mermaid = createMermaidInstance();
         version = readVersion(mermaid);
         if (stats && version !== 'unknown') stats.mermaidVersion = version;
+        log.debug('render.engine.ready', 'Mermaid 引擎实例已就绪', { version: version });
       }
       return mermaid;
     }
@@ -147,6 +150,7 @@
         instance();
         return true;
       } catch (error) {
+        log.debug('render.engine.warm-failed', '预热 Mermaid 引擎失败', null, error);
         return false;
       }
     }

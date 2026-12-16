@@ -12,10 +12,12 @@
 (function (g) {
   'use strict';
   var MMS = g.__MMS__ || (g.__MMS__ = {});
+  var NOOP_LOGGER = { debug: function () {}, info: function () {}, warn: function () {}, error: function () {} };
 
   function createViewer(options) {
     var exporter = options.exporter;
     var onExport = options.onExport;
+    var log = options.logger || MMS.noopLogger || NOOP_LOGGER;
     var overlay = null;
     var controller = null;
     var previousOverflow = null;
@@ -142,6 +144,7 @@
     function open(card) {
       if (overlay) close();
       if (!card || !card.getSvg()) {
+        log.warn('export.skipped', '图表尚未渲染完成', { surface: 'fullscreen' });
         if (onExport) onExport('图表尚未渲染完成');
         return;
       }
@@ -292,10 +295,21 @@
       }));
       bar.appendChild(
         control('download', '导出为 SVG 文件', function () {
-          if (!card.getSvg()) return;
-          exporter.exportVector(card.getSvg(), card.getHash()).catch(function (error) {
-            if (onExport) onExport('导出失败：' + error.message);
-          });
+          var meta = { surface: 'fullscreen', key: card.getHash() };
+          if (!card.getSvg()) {
+            log.warn('export.skipped', '图表尚未渲染完成', meta);
+            return;
+          }
+          function onFailure(error) {
+            if (onExport) onExport('导出失败：' + ((error && error.message) || '未知错误'));
+          }
+          try {
+            var pending = exporter.exportVector(card.getSvg(), card.getHash());
+            if (pending && typeof pending.then === 'function') pending.then(function () {}, onFailure);
+          } catch (error) {
+            log.error('export.ui.error', '导出 SVG 时发生异常', meta, error);
+            onFailure(error);
+          }
         })
       );
       bar.appendChild(control('close', '退出全屏（Esc）', function () { close(); }));

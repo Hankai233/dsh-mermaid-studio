@@ -61,8 +61,14 @@
 | 2026-12-16 | 修复 / 性能 | 修复渲染调度、治理键剥离与消毒作用域隐患，优化流式输出、主题切换、预渲染与缓存路径占用 | — |
 | 2026-12-16 | 性能（第二批） | 布局方向记忆、L1 消毒模板缓存、视口/全屏/骨架动画优化、L2 访问元数据拆分 | — |
 | 2026-12-16 | 修复 / 测试（第三批） | 缓存键版本化与实际配置、字体就绪补写、流式 DOM 兜底、卸载与全屏错误态清理；harness 对齐当前契约后 32/32 零失败 | — |
+| 2026-12-16 | 新增 | 接入 Cordis 日志组件：记录渲染、注入与 SVG 导出的 debug / warn / error，保留有界日志环并通过 `__mmsDebug.logs()` 查看；Host 同步改用 `ctx.logger` | — |
 
 ## [未发布]
+
+### 新增
+
+- 2026-12-16 · **新增 Cordis 日志组件。** 新增 `src/client/logger.js`，通过 `ctx.logger('dsh-mermaid-studio')` 转发 `debug` / `info` / `warn` / `error`，Cordis 不可用或抛错时回退 console，日志失败不影响渲染或导出；保留最多 200 条内存记录（`entries` / `tail` / `dump` / `clear`），通过 `__mmsDebug.logger` 与 `__mmsDebug.logs()` 可读。记录只保存 key、uid、耗时、大小等元数据，不保存图表源码或 SVG 正文。（`src/client/logger.js`、`src/client/config.js`、`src/client/index.js`）
+- 2026-12-16 · **渲染与导出链路接入日志。** 队列记录 `render.start` / `render.ready` / `render.error`、超时、放弃实例、熔断打开、跳过任务与重置；渲染器记录引擎就绪与预热失败；卡片与扫描器记录注入解析失败、消毒拒绝、注入拒绝、缓存读取失败与降级；SVG 导出记录 `export.start` / `export.ready` / `export.error`，失败时不再误增 `exportCount`，卡片与全屏按钮也能正确消费 rejected Promise。Host 半边改用 `ctx.logger('dsh-mermaid-studio')`，并记录配置注入待处理与注入失败。（`src/client/queue.js`、`src/client/render.js`、`src/client/export.js`、`src/client/card.js`、`src/client/viewer.js`、`src/client/scan.js`、`src/client/cache.js`、`src/client/register.js`、`src/host/index.js`）
 
 ### 修复
 
@@ -93,6 +99,7 @@
 
 ### 测试
 
+- 2026-12-16 · **日志回归 131 → 139。** 新增 `test/logger.test.mjs`，覆盖具名 Cordis logger 与错误串行化、console 回退与抛错隔离、有界日志环、队列错误与超时/熔断日志、SVG 导出成功/失败日志、不泄漏源码或 SVG，以及 Host 注入日志；Chromium harness 新增 #34（Cordis 转发、render start/ready/error、export.ready 与源码/SVG 脱敏）并更新 #20 的降级日志断言，完整套件 33/33 零失败，三条人工项仍为 pending。（`test/logger.test.mjs`、`qa/harness/run.mjs`、`qa/harness/shell.html`、`qa/cases.json`）
 - 2026-12-16 · **回归用例 104 → 117。** 新增覆盖：`init`/`initialize`/无冒号、BOM/前导空行/frontmatter flow map 的治理键剥离；`:not(renderId)` 作用域、非法 `renderId`、带点 id 的 `<use>` 循环、未列出的 `fe*` 元素；并发缓存读取去重与 `sweep` 复用总量；`dropBackground` 通知与 `reset` 立即释放槽位；后台任务被丢弃后预渲染继续、过期 job 结果不注入不缓存、`rerenderAll` 跳过离屏卡片。（`test/fence.test.mjs`、`test/sanitize.test.mjs`、`test/queue.test.mjs`、`test/cache.test.mjs`、`test/scan-maps.test.mjs`）
 - 2026-12-16 · **回归用例 117 → 122。** 新增 `test/layout-hints.test.mjs` 覆盖自动纵排提示、手动横排 pin 与非旋转源码；sanitize 测试新增模板命中不重复解析、字符串变化重新消毒；cache 测试新增 L2 命中只写紧凑 meta 记录且不改 SVG 记录；全屏控件测试的 fit 次数断言更新为“下一帧一次”，对应删除同步 fit。（`test/layout-hints.test.mjs`、`test/sanitize.test.mjs`、`test/cache.test.mjs`、`test/fullscreen-controls.test.mjs`）
 - 2026-12-16 · **回归用例 122 → 131。** 新增 `test/render-config.test.mjs` 覆盖全量 configToken、flowchart 实际字体与 `PIPELINE_VERSION` 入键；cache 新增字体就绪延迟写入与 L2 过期即删；queue 新增 dispose 不重建引擎且不再产出结果；fullscreen 新增暂停/恢复卡片控制器与 error 关闭 overlay；scan 新增 childList 插入/移除节点回溯所属代码块。浏览器验收侧对齐过时契约：#1/#4b/#5 按当前常驻工具行与两个文字按钮更新断言，#30 改测 `.mms-vp` 预留高度，#32/#33 改为取 `.mms-stage > svg`（原来取到工具栏图标，并非子图渲染回归），#13 改按完整缓存 key 定位记录（记录不再存 `source`），并同步 `cases.json`；完整 harness 32/32 零失败，#11/#18/#24 三条人工项仍为 pending，`acceptance --check` 通过，`--gate` 仅剩人工回滚演练 #18。（`qa/harness/run.mjs`、`qa/cases.json` 为本地验收通道，按仓库约定不入库）

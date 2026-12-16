@@ -112,6 +112,8 @@
     CONFIG_GLOBAL: CONFIG_GLOBAL,
     /** Diagnostic build switch: dump the DOM contract to a JSON download. */
     AUDIT: false,
+    /** Bounded in-memory log ring exposed through `__mmsDebug.logs()`. */
+    LOG_MAX_ENTRIES: 200,
     STYLE_ID: 'mms-styles',
     STATS_KEY: '__mmsStats'
   };

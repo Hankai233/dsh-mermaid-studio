@@ -18,6 +18,16 @@
   'use strict';
   var MMS = g.__MMS__ || (g.__MMS__ = {});
 
+  function logEvent(app, level, event, message, data, error) {
+    var log = app && app.logger;
+    if (!log || typeof log[level] !== 'function') return;
+    try {
+      log[level](event, message, data, error);
+    } catch (ignored) {
+      /* logging must never stop the scanner */
+    }
+  }
+
   function idle(fn) {
     if (typeof g.requestIdleCallback === 'function') {
       g.requestIdleCallback(fn, { timeout: 300 });
@@ -251,6 +261,7 @@
           examine(record, next.value);
         } catch (error) {
           app.stats.error('examine: ' + error.message);
+          logEvent(app, 'error', 'render.examine.error', '检查 Mermaid 围栏时发生异常', null, error);
         }
         next = pending.next();
       }
@@ -278,6 +289,7 @@
       } catch (error) {
         app.stats.fenceMiss += 1;
         app.stats.error('parseFence: ' + error.message);
+        logEvent(app, 'error', 'render.parse.error', '解析 Mermaid 围栏失败', null, error);
         return;
       }
 
@@ -574,6 +586,7 @@
           if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
           if (blockRecord.decideSeq !== decideSeq) return;
           app.stats.error('cache get: ' + error.message);
+          logEvent(app, 'error', 'cache.read.error', '读取渲染缓存失败，改为重新渲染', { key: key }, error);
           enqueue(blockRecord, key, theme);
         });
     }
@@ -962,6 +975,11 @@
         var injected = target.card.showSvg(outcome.svg, outcome.renderId, { cacheId: job ? job.key : target.key });
         if (!injected) {
           app.stats.error('injection rejected');
+          logEvent(app, 'error', 'render.inject.rejected', 'Mermaid 渲染结果注入被拒绝', {
+            key: job ? job.key : target.key,
+            background: background,
+            renderId: outcome.renderId
+          });
           if (background) finishBackground('prerenderSkipped');
           else {
             clearJob();
@@ -1120,7 +1138,9 @@
       if (!doc.querySelector(MMS.fence.SELECTORS.block)) return;
       app.stats.scopeFallback = 1;
       app.stats.publish();
-      console.warn('[mms] chat flow slot not found; using conversation-scope fallback');
+      logEvent(app, 'warn', 'scan.slot-fallback', 'chat flow slot not found; using conversation-scope fallback', {
+        blockCount: doc.querySelectorAll(MMS.fence.SELECTORS.block).length
+      });
       observeRoot(doc.body, { fallback: true });
     }, 3000);
 

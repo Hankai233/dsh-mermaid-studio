@@ -16,16 +16,17 @@
 
   function buildApp(ctx) {
     var config = MMS.resolveConfig();
+    var log = MMS.createLogger(ctx, { name: PACKAGE_ID });
     var stats = MMS.createStats();
     stats.setConfig(config);
     if (config.missing) {
       stats.configMissing = 1;
-      console.warn('[mms] config channel absent; using localStorage/defaults (source=' + config.source + ')');
+      log.warn('config.missing', 'config channel absent; using localStorage/defaults', { source: config.source });
     }
 
     var sanitizer = MMS.createSanitizer({ stats: stats });
-    var exporter = MMS.createExporter({ stats: stats });
-    var renderer = MMS.createRenderer({ stats: stats });
+    var exporter = MMS.createExporter({ stats: stats, logger: log });
+    var renderer = MMS.createRenderer({ stats: stats, logger: log });
     var sizes = MMS.createSizes({ stats: stats });
     var negative = new Map();
     /**
@@ -43,8 +44,8 @@
       if (scanner) scanner.outcomeHandler(outcome);
     }
 
-    var queue = MMS.createQueue({ renderer: renderer, stats: stats, onOutcome: dispatch });
-    var cache = MMS.createCache({ stats: stats, config: config });
+    var queue = MMS.createQueue({ renderer: renderer, stats: stats, logger: log, onOutcome: dispatch });
+    var cache = MMS.createCache({ stats: stats, config: config, logger: log });
 
     /**
      * Activity signals for the prerender gates.
@@ -69,6 +70,7 @@
           activityHandlers[i]();
         } catch (error) {
           stats.error('activity handler: ' + error.message);
+          log.error('app.activity-handler.error', '输入活动回调失败', null, error);
         }
       }
       if (quietTimer) clearTimeout(quietTimer);
@@ -79,6 +81,7 @@
             quietHandlers[j]();
           } catch (error) {
             stats.error('quiet handler: ' + error.message);
+            log.error('app.quiet-handler.error', '输入静默回调失败', null, error);
           }
         }
       }, MMS.CONFIG.PRERENDER_QUIET_MS);
@@ -122,6 +125,7 @@
         longTasks.observe({ entryTypes: ['longtask'] });
       } catch (error) {
         longTasks = null; // unsupported: the ledger simply stays at zero
+        log.debug('perf.longtask.unavailable', 'Long Task API unavailable', null, error);
       }
     }
 
@@ -242,6 +246,7 @@
     var app = {
       config: config,
       stats: stats,
+      logger: log,
       sanitizer: sanitizer,
       exporter: exporter,
       renderer: renderer,
@@ -288,6 +293,7 @@
       onViewChange: function () {},
       writeLs: MMS.writeLs,
       dispose: function () {
+        log.debug('lifecycle.dispose', '开始卸载 dsh-mermaid-studio');
         disposed = true;
         if (scanner) scanner.dispose();
         if (queue && typeof queue.dispose === 'function') queue.dispose();
@@ -318,6 +324,7 @@
         } catch (error) {
           /* non-fatal */
         }
+        log.debug('lifecycle.disposed', 'dsh-mermaid-studio 已卸载');
       }
     };
 
@@ -359,13 +366,12 @@
 
     viewer = MMS.createViewer({
       exporter: exporter,
-      onExport: function (message) {
-        console.warn('[mms] ' + message);
-      }
+      logger: log
     });
 
     return {
       app: app,
+      logger: log,
       start: function () {
         unmountStyles = MMS.styles.mount();
         attachActivity();
@@ -378,13 +384,13 @@
           return cache.sweep();
         });
         stats.publish();
-        printStats();
+        printStats(log);
         if (MMS.CONFIG.AUDIT && typeof MMS.downloadAudit === 'function') {
           setTimeout(function () {
             try {
               MMS.downloadAudit();
             } catch (error) {
-              console.warn('[mms] audit failed:', error);
+              log.warn('audit.failed', 'DOM audit failed', null, error);
             }
           }, 2500);
         }
@@ -393,6 +399,10 @@
         // scripts can already forge __mmsStats, so this adds no trust boundary.
         g.__mmsDebug = {
           app: app,
+          logger: log,
+          logs: function (limit) {
+            return log.tail(limit);
+          },
           scanner: function () {
             return scanner;
           },
@@ -403,17 +413,19 @@
       dispose: function () {
         app.dispose();
       },
+      logger: log,
       scanner: function () {
         return scanner;
       }
     };
   }
 
-  function printStats() {
+  function printStats(log) {
     try {
-      console.info(g[MMS.CONFIG.STATS_KEY].line());
+      var line = g[MMS.CONFIG.STATS_KEY].line();
+      log.info('stats.summary', line.replace(/^\[mms\]\s*/, ''));
     } catch (error) {
-      /* console may be filtered */
+      /* logging must not break startup */
     }
   }
 
