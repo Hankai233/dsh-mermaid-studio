@@ -57,6 +57,8 @@
     var warned = false;
     var hitUpdates = new Map(); // key -> pending lastUsed/hits bump
     var flushTimer = null;
+    var inflightGets = new Map();
+    var closed = false;
     /**
      * Running total of `record.bytes` in L2, kept in memory instead of measured
      * from the store. `null` = not loaded yet.
@@ -161,6 +163,7 @@
     }
 
     function tx(mode, fn) {
+      if (closed) return Promise.resolve(null);
       return openDb().then(function (db) {
         if (!db) return null;
         return new Promise(function (resolve, reject) {
@@ -189,6 +192,7 @@
     }
 
     function rememberHit(key, record) {
+      if (closed) return;
       hitUpdates.set(key, { lastUsed: Date.now(), hits: (record.hits || 0) + 1 });
       if (flushTimer) return;
       flushTimer = setTimeout(function () {
@@ -280,7 +284,11 @@
       // another tab), so only the L1 copy is dropped.
       if (hit) l1Drop(key);
       if (!config.cacheEnabled || l2Available === false) return Promise.resolve(null);
-      return tx('readonly', function (store) {
+      // One IndexedDB read per key even when several callers miss L1 in the
+      // same tick (card decision, prerender, theme flip).
+      var shared = inflightGets.get(key);
+      if (shared) return shared;
+      var pending = tx('readonly', function (store) {
         return requestAsPromise(store.get(key));
       })
         .then(function (record) {
@@ -293,7 +301,13 @@
         .catch(function (error) {
           warnOnce(error);
           return null;
+        })
+        .then(function (result) {
+          if (inflightGets.get(key) === pending) inflightGets.delete(key);
+          return result;
         });
+      inflightGets.set(key, pending);
+      return pending;
     }
 
     function put(record) {
@@ -321,6 +335,9 @@
         .then(accountWrite)
         .catch(function (error) {
           warnOnce(error);
+          // Only an actual quota failure justifies throwing away half the
+          // healthy cache; a transient/unknown write error must not.
+          if (!isQuotaError(error)) return false;
           // Quota: drop the oldest batch and retry exactly once.
           return evict(0.5)
             .then(function (evicted) {
@@ -332,6 +349,14 @@
               return false;
             });
         });
+    }
+
+    function isQuotaError(error) {
+      if (!error) return false;
+      var name = String(error.name || '');
+      if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED') return true;
+      if (error.code === 22 || error.code === 1014) return true;
+      return /quota/i.test(String(error.message || ''));
     }
 
     function capBytes() {
@@ -425,6 +450,11 @@
     function sweep() {
       if (!config.cacheEnabled) return Promise.resolve(0);
       return allRecords().then(function (list) {
+        // This full read is the only one a normal startup needs: remember the
+        // total here so the first put()'s ensureTotal() does not read the whole
+        // store a second time.
+        var total = sumBytes(list);
+        totalBytes = total;
         var now = Date.now();
         var engine = stats && stats.mermaidVersion !== 'unknown' ? stats.mermaidVersion : null;
         var doomed = list.filter(function (record) {
@@ -440,7 +470,7 @@
         return removeKeys(doomed.map(function (r) {
           return r.key;
         })).then(function (removed) {
-          if (removed && totalBytes !== null) totalBytes = Math.max(0, totalBytes - freed);
+          if (removed) totalBytes = Math.max(0, total - freed);
           return removed;
         });
       });
@@ -527,6 +557,7 @@
 
     function clear() {
       l1Clear();
+      cancelHitFlush();
       if (!g.indexedDB) {
         totalBytes = 0;
         return Promise.resolve(false);
@@ -548,6 +579,9 @@
     /** Uninstall path: remove the database itself, not just its records. */
     function dropDatabase() {
       l1Clear();
+      cancelHitFlush();
+      closed = true;
+      inflightGets.clear();
       if (!g.indexedDB) {
         totalBytes = 0;
         return Promise.resolve(false);
@@ -601,6 +635,10 @@
               done(false);
             }, 1000);
           });
+        })
+        .then(function (result) {
+          closed = false;
+          return result;
         });
     }
 
@@ -630,7 +668,6 @@
       var ttl = MMS.CONFIG.CACHE_TTL_DAYS * 24 * 60 * 60 * 1000;
       return {
         key: fields.key,
-        source: fields.source,
         svg: fields.svg,
         width: fields.width,
         height: fields.height,
@@ -645,6 +682,14 @@
         hits: 0,
         bytes: byteLength(fields.svg)
       };
+    }
+
+    function cancelHitFlush() {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      hitUpdates.clear();
     }
 
     return {

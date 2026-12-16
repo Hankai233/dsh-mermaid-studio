@@ -97,11 +97,18 @@
     for (var i = 0; i < ids.length; i += 1) {
       removeQuietly(doc.getElementById(ids[i]));
     }
-    var strays = doc.querySelectorAll('[id^="' + renderId + '"], [id^="d' + renderId + '"]');
-    for (var j = 0; j < strays.length; j += 1) {
-      // Only sweep scratch nodes the engine put directly under <body>; the SVG
-      // we injected carries the same id and must survive.
-      if (strays[j].parentNode === doc.body) removeQuietly(strays[j]);
+    // The old code ran a whole-document `[id^=…]` selector on every render just
+    // to find a handful of scratch children mermaid appended to <body>. Walk
+    // those children directly; in a long conversation the selector scanned
+    // thousands of unrelated elements per diagram.
+    if (doc.body && doc.body.children) {
+      var kids = Array.prototype.slice.call(doc.body.children);
+      for (var j = 0; j < kids.length; j += 1) {
+        var id = kids[j] && kids[j].id;
+        if (typeof id === 'string' && (id.indexOf(renderId) === 0 || id.indexOf('d' + renderId) === 0)) {
+          removeQuietly(kids[j]);
+        }
+      }
     }
   }
 

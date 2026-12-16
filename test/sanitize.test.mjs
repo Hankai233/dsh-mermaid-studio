@@ -388,3 +388,38 @@ test('a subgraph title in Chinese is a legal id, not an unsafe one', () => {
     assert.equal(MMS.SANITIZE_INTERNALS.attrValueAllowed('id', bad), false, 'must reject: ' + JSON.stringify(bad));
   }
 });
+
+/* ── 6. CSS scoping / render-id validation / use resolution ──────────────── */
+
+test('a selector that merely contains the render id inside :not() is still scoped', () => {
+  const scope = MMS.SANITIZE_INTERNALS.scopeSelectorList;
+  assert.equal(scope(':not(#mms-test){display:none}', 'mms-test'), '#mms-test :not(#mms-test){display:none}');
+  assert.equal(scope('#mms-test .node', 'mms-test'), '#mms-test .node');
+  assert.equal(scope('#mms-testing .node', 'mms-test'), '#mms-test #mms-testing .node');
+  // Top-level commas split; commas nested in :is() must not.
+  assert.equal(
+    scope('.a:is(.b, .c), .d', 'mms-test'),
+    '#mms-test .a:is(.b, .c),#mms-test .d'
+  );
+});
+
+test('an invalid render id is refused before any selector is built', () => {
+  const root = svgFixture([new FakeElement('style', {}, [])]);
+  tree.root = root;
+  assert.throws(
+    () => DOM_MMS.createSanitizer({}).sanitize('ignored', 'x, body'),
+    (error) => error && error.name === 'SanitizeError' && error.kind === 'blocked'
+  );
+});
+
+test('a <use> cycle through an id with a dot is detected', () => {
+  const root = svgFixture([
+    new FakeElement('use', { id: 'a.b', href: '#c.d' }),
+    new FakeElement('use', { id: 'c.d', href: '#a.b' })
+  ]);
+  throwsBlocked(() => sanitizeOnce(root), /use cycle/);
+});
+
+test('an fe* element outside the explicit filter whitelist is refused', () => {
+  throwsBlocked(() => sanitizeOnce(svgFixture([new FakeElement('feImage')])), /element <feImage> is not allowed/);
+});

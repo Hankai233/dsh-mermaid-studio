@@ -58,6 +58,32 @@
 | 2026-12-15 | 发布 | 0.3.1 发到 npm（推送 tag `v0.3.1` 触发 GitHub Actions，run `49459677914`；Trusted Publishing + provenance） | `2756b42` |
 | 2026-12-15 | 交互 | 全屏预览改为铺满标题栏以下的窗口，去掉模态边框与留白，画布随窗口自适应 | `488ce40` |
 | 2026-12-15 | 文档 / 发布 | README 双语补充全屏布局说明并更新测试记录；0.3.2 发到 npm（推送 tag `v0.3.2` 触发 GitHub Actions，run `49566010734`；Trusted Publishing + provenance） | `b9e4639` |
+| 2026-12-16 | 修复 / 性能 | 修复渲染调度、治理键剥离与消毒作用域隐患，优化流式输出、主题切换、预渲染与缓存路径占用 | — |
+
+## [未发布]
+
+### 修复
+
+- 2026-12-16 · **旧任务结果不再可能按新 key 写缓存或覆盖新画面。** `queue` 的每个 outcome 现在携带确切 job；`scan.onOutcome` 校验记录当前 job、key 与 outcome 一致才接收，`rerenderAll` 切换主题时先把在飞 job 标 superseded 并清引用。此前主题切换期间旧主题渲染若在新主题 `cache.get` 返回前完成，会用新 `target.key/theme` 包装旧 SVG 写进 30 天缓存，后台任务还会卡住新主题入队。（`src/client/queue.js`、`src/client/scan.js`）
+- 2026-12-16 · **后台预渲染的取消/跳过/注入失败路径统一收尾。** `queue.dropBackground()` 通过 `job.onDrop` 通知被丢弃任务；`pump()` 跳过 stale job 同样通知；`finishBackground` 清 `bgInflight` 与 `target.job`；`onOutcome` 对过期 job 先清理再丢弃，注入失败也走收尾。修复预渲染停摆整个会话、以及卡片滚入视口却被 `enqueue` 的旧 background 引用挡住而永远停在骨架屏的问题。（`src/client/queue.js`、`src/client/scan.js`）
+- 2026-12-16 · **治理键剥离改为镜像 Mermaid 11 自身的 directive 语法。** 同时识别 `init`/`initialize` 和可选的冒号（`%%{init {...}}%%`），先剥 BOM 与前导空行再解析 frontmatter，`config:` 下的单行 YAML flow map（如 `flowchart: {htmlLabels: true}`）也递归过滤；`parseLoose` 接受 YAML 裸词标量。此前 `initialize:`、无冒号 init、BOM frontmatter 和 flow map 都能绕过 `securityLevel`/`htmlLabels`/`fontFamily` 等治理键限制。（`src/client/fence.js`）
+- 2026-12-16 · **CSS 作用域重建不再用子串判断，并严格校验 `renderId`。** 只把“以 `#<renderId>` 开头且 id 在此结束”的选择器视为已限定，按顶层逗号拆分（不拆 `:is()` 内逗号）；`sanitize()` 只接受 `mms-*` 安全字符格式的 `renderId`。修复 `:not(#<renderId>)` 被原样保留成全局规则、以及被篡改的缓存记录借 `renderId` 给宿主页面染色的路径。（`src/client/sanitize.js`）
+- 2026-12-16 · **`<use>` 循环校验改用遍历时建立的精确 id 表，`fe*` 元素只放行显式白名单。** 不再把 `href` 当 CSS 选择器喂给 `querySelector`，修复带 `.`/`:` 的合法 id 漏检循环或抛错；`feImage` 等未列出的滤镜元素不再因 `fe` 前缀被放行。（`src/client/sanitize.js`）
+- 2026-12-16 · **超长围栏复用已有卡片并释放旧任务。** 流式内容越过 50,000 字符后继续变化不再每批新建卡片，修复脱离 `record.cards`、无法清理的幽灵卡片与观察泄漏；`parseFence` 只读取一次源码，首行识别只看前 16KB，超长分支不再对全文做 SHA-1 建 key。（`src/client/scan.js`、`src/client/fence.js`）
+- 2026-12-16 · **队列回调与手动重置更稳健。** `onStart`、timeout 的 `onOutcome` 包 try/catch，timeout 先安装 abandon 定时器再上报；`reset()` 立即释放仍被悬挂渲染占用的槽位并通知未执行的队列任务，旧 Promise 晚到不再产生结果。`dispose()` 同步清理 `__mmsDebug`，缓存卸载时取消命中计数定时器并阻止卸载期间的迟到读取重新打开数据库。（`src/client/queue.js`、`src/client/index.js`、`src/client/cache.js`）
+
+### 性能
+
+- 2026-12-16 · **主题切换与重置只重渲当前可见卡片。** IntersectionObserver 现在持续跟踪出入视口（`visible` 不再首次可见后永久为真）；`rerenderAll` 只对可见卡立即 `decide`，离屏卡标记 `needsDecide`，回到视口时再按当前主题处理。长对话切主题从“全部卡片解析注入/未命中全部入队渲染”收敛为屏上几张，且滚动回已就绪卡片不会重复注入。（`src/client/scan.js`）
+- 2026-12-16 · **流式热路径降本。** MutationObserver 回调不再同步 `flush()`，只收集候选并等 idle 尾部处理；`examine` 不再每次变更计算缓存 key，`decide` 才计算一次；`themeRevision/fontCode/fontFamily` 合并为一次 `getComputedStyle` 采样，scope 哈希按 root+URL 缓存；`createRecord` 的 key 只在建卡时算一次。此前每个流式批次都做全文解析 + 多次样式读取 + SHA-1，再在 300ms 后重复一遍。（`src/client/scan.js`、`src/client/index.js`、`src/client/theme.js` 调用方）
+- 2026-12-16 · **渲染避开用户正在进行的交互。** 新增 `RENDER_INPUT_QUIET_MS=120`：未命中缓存的可见卡片要等最后一次 scroll/wheel/key/pointer 事件过去 120ms 才进入队列，缓存命中仍立即注入；内容防抖到期时若卡片已滚出视口则延后，`enqueue` 也拒绝为当前不可见卡片启动前台渲染。省掉滚动途中 ~240ms 的同步 mermaid 阻塞。（`src/client/scan.js`、`src/client/config.js`）
+- 2026-12-16 · **预渲染门控收紧。** 增加宿主 DOM 活动静默门槛（流式输出期间不预渲染）、rIC 回调 `didTimeout` 时不启动、`cache.get` 异步返回后重新校验目标/key/队列/activity；按最近视口距离选目标而不是 DOM 顺序第一张，远处卡片每个静默窗口最多预渲染一张，视口附近不受此限。修复 `schedulePrerender` 的 TOCTOU 重复渲染。（`src/client/scan.js`）
+- 2026-12-16 · **缓存与渲染尾部开销。** `cache.get` 对同一 key 的并发 L2 读取共享一个 in-flight Promise；`sweep()` 复用本次全量读取写入 `totalBytes`，首次 `put` 不再第二次 `getAll()`；只有配额错误才驱逐半库；缓存记录不再持久化无人读取的 `source`。`cleanupTemp` 改遍历 `body.children` 而不再每次渲染做全文档 `[id^=…]` 扫描；渲染完成不再同步 `getBBox()`，尺寸取 viewBox/属性；缓存命中不再先为骨架读布局；`sizes.set` 相同宽高跳过写 localStorage。（`src/client/cache.js`、`src/client/render.js`、`src/client/scan.js`、`src/client/sizes.js`）
+- 2026-12-16 · **自动纵排第二遍渲染不再用骨架遮住已显示的横图。** `onStart` 仅在卡片非 ready 或源码已变化时切 `showRendering()`；旧图保留到纵版 SVG 就绪后原位替换。（`src/client/scan.js`）
+
+### 测试
+
+- 2026-12-16 · **回归用例 104 → 117。** 新增覆盖：`init`/`initialize`/无冒号、BOM/前导空行/frontmatter flow map 的治理键剥离；`:not(renderId)` 作用域、非法 `renderId`、带点 id 的 `<use>` 循环、未列出的 `fe*` 元素；并发缓存读取去重与 `sweep` 复用总量；`dropBackground` 通知与 `reset` 立即释放槽位；后台任务被丢弃后预渲染继续、过期 job 结果不注入不缓存、`rerenderAll` 跳过离屏卡片。（`test/fence.test.mjs`、`test/sanitize.test.mjs`、`test/queue.test.mjs`、`test/cache.test.mjs`、`test/scan-maps.test.mjs`）
 
 ## 0.3.2 - 2026-12-15
 

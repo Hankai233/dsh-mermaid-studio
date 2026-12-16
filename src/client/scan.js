@@ -32,18 +32,24 @@
     var disposed = false;
     var io = null;
     var uidSeq = 0;
+    /** Last time the host mutated the conversation; used to keep prerender out of streaming. */
+    var lastDomActivity = 0;
 
     if (typeof g.IntersectionObserver === 'function' && MMS.CONFIG.LAZY_RENDER) {
       io = new g.IntersectionObserver(
         function (entries) {
           for (var i = 0; i < entries.length; i += 1) {
             var entry = entries[i];
-            if (!entry.isIntersecting) continue;
             var record = cardStates.get(entry.target);
             if (!record) continue;
-            record.visible = true;
-            io.unobserve(entry.target);
-            scheduleRender(record, 'visible');
+            // `visible` tracks the *current* viewport state. It used to be
+            // latched to true forever after the first intersection, so a theme
+            // flip could not tell an on-screen card from one scrolled past
+            // hours ago and re-rendered the whole conversation.
+            record.visible = !!entry.isIntersecting;
+            if (record.visible && (record.needsDecide || (record.card && record.card.state.phase === 'pending' && !record.job))) {
+              scheduleRender(record, 'visible');
+            }
           }
         },
         { rootMargin: '200px 0px' }
@@ -63,6 +69,7 @@
     // and "the user is back". Both are passive listeners owned by index.js.
     var offQuiet = app.onQuiet
       ? app.onQuiet(function () {
+          farPrerenderUsed = false;
           schedulePrerender();
         })
       : null;
@@ -153,6 +160,7 @@
     }
 
     function handleMutations(record, mutations) {
+      if (mutations.length) lastDomActivity = Date.now();
       for (var i = 0; i < mutations.length; i += 1) {
         var mutation = mutations[i];
         if (mutation.type === 'characterData') {
@@ -179,7 +187,11 @@
           });
         }
       }
-      flush(record);
+      // Only collect here. The flush runs on the idle hop `candidate()` already
+      // scheduled, so a streaming burst costs one trailing examination instead
+      // of a synchronous full parse/hash per mutation batch *plus* that idle
+      // flush. Removals with no additions still need a sweep: schedule one.
+      if (record.candidates.size === 0) scheduleFlush(record);
     }
 
     /**
@@ -286,9 +298,25 @@
       }
 
       if (fence.overLong) {
-        var created = createRecord(record, block, fence);
-        record.cards.set(block, created);
-        created.card.showOverLong();
+        // Reuse the card this block already owns. Creating a fresh one here
+        // used to leave the old card in the DOM (and observed) on every
+        // streaming batch past MAX_SOURCE_CHARS — a pile of ghost cards that
+        // no map pointed at any more, so nothing could ever dispose them.
+        var overLongRecord = existing;
+        if (!overLongRecord) {
+          overLongRecord = createRecord(record, block, fence);
+          record.cards.set(block, overLongRecord);
+        } else {
+          clearTimer(overLongRecord);
+          if (overLongRecord.job) {
+            overLongRecord.job.superseded = true;
+            overLongRecord.job = null;
+          }
+          overLongRecord.fence = fence;
+          overLongRecord.source = fence.source;
+          overLongRecord.dirty = false;
+        }
+        overLongRecord.card.showOverLong();
         return;
       }
 
@@ -299,9 +327,12 @@
 
       blockRecord.fence = fence;
       blockRecord.source = fence.source;
-      blockRecord.key = keyFor(blockRecord.card.displaySource(fence.source), block);
-      blockRecord.card.el.setAttribute('data-mms-key', blockRecord.key.slice(0, 16));
+      // Only sync the card's derived state here. The cache key (SHA-1 + font
+      // sampling + scope lookup) is computed once in decide(), after the
+      // streaming debounce — not on every mutation batch.
+      blockRecord.card.displaySource(fence.source);
       blockRecord.dirty = false;
+      blockRecord.needsDecide = true;
       if (changed) {
         // Text changed under an existing card: mark the in-flight job stale and
         // wait for the text to go quiet before rendering again.
@@ -323,7 +354,11 @@
     }
 
     function createRecord(record, block, fence) {
-      var key = keyFor(fence.source, block);
+      // An over-long fence never renders or caches; hashing its whole raw text
+      // would just repeat the cost the overLong gate exists to avoid.
+      var key = fence.overLong
+        ? MMS.key.sha1('overlong:' + fence.source.length + ':' + fence.source.slice(0, 128))
+        : keyFor(fence.source, block);
       var card = MMS.createCard(app, {
         key: key,
         source: fence.source,
@@ -346,8 +381,10 @@
         shownSource: null,
         visible: !io,
         dirty: false,
+        needsDecide: true,
         job: null,
-        timer: null
+        timer: null,
+        quietTimer: null
       };
       if (io && !fence.overLong) io.observe(card.el);
       blockStates.set(block, blockRecord);
@@ -358,6 +395,10 @@
 
     function disposeRecord(blockRecord) {
       clearTimer(blockRecord);
+      if (blockRecord.quietTimer) {
+        clearTimeout(blockRecord.quietTimer);
+        blockRecord.quietTimer = null;
+      }
       if (blockRecord.job) blockRecord.job.superseded = true;
       blockRecord.job = null;
       if (blockRecord.card) {
@@ -393,13 +434,16 @@
     // ── render one record ──────────────────────────────────────────────────
     function keyFor(source, block) {
       var theme = app.theme();
+      var sample = typeof app.fontSample === 'function'
+        ? app.fontSample(block)
+        : { family: app.fontFamily(block), code: MMS.theme.sampleFontCode(block) };
       return MMS.key.buildKey({
         mermaidVersion: app.mermaidVersion(),
         theme: theme,
         scopeHash: app.scopeHash(),
-        themeRevision: MMS.theme.revision(block),
-        fontCode: MMS.theme.sampleFontCode(block),
-        renderConfig: MMS.renderConfig.configToken(theme, app.fontFamily(block)),
+        themeRevision: theme + '@' + sample.code,
+        fontCode: sample.code,
+        renderConfig: MMS.renderConfig.configToken(theme, sample.family),
         source: source
       });
     }
@@ -411,7 +455,12 @@
         clearTimer(blockRecord);
         blockRecord.timer = setTimeout(function () {
           blockRecord.timer = null;
-          if (!disposed) decide(blockRecord);
+          if (!disposed) {
+            // Scrolled away while the debounce was running: defer until the
+            // card is visible again instead of rendering an off-screen miss.
+            if (!blockRecord.visible) blockRecord.needsDecide = true;
+            else decide(blockRecord);
+          }
         }, MMS.CONFIG.STREAM_DEBOUNCE_MS);
         return;
       }
@@ -442,12 +491,16 @@
     function decide(blockRecord) {
       if (disposed || !blockRecord.block.isConnected) return;
       var card = blockRecord.card;
+      blockRecord.dirty = false;
+      blockRecord.needsDecide = false;
       // Over-long sources never enter the queue: mermaid would reject them (or
       // worse, chew on them) and the engine's own limit is the same number.
       if (blockRecord.fence && blockRecord.fence.overLong) {
         card.showOverLong();
         return;
       }
+      var decideSeq = (blockRecord.decideSeq || 0) + 1;
+      blockRecord.decideSeq = decideSeq;
       var theme = app.theme();
       var key = keyFor(card.displaySource(blockRecord.source), blockRecord.block);
       blockRecord.key = key;
@@ -472,14 +525,23 @@
         .get(key)
         .then(function (record) {
           if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
+          if (blockRecord.decideSeq !== decideSeq) return;
           if (blockRecord.job && blockRecord.job.superseded) return;
           if (record) {
-            card.setSkeletonSize(record.width, record.height);
+            // The SVG replaces the skeleton in this very task. Reserving the
+            // skeleton's box here forced a layout read + style write that could
+            // never be painted.
             var ok = card.showSvg(record.svg, record.renderId, {
               clamped: !!record.clamped
             });
             if (ok) {
               blockRecord.shownSource = blockRecord.source;
+              // The cache already answered this card; an older in-flight job
+              // (if any) is now redundant.
+              if (blockRecord.job) {
+                blockRecord.job.superseded = true;
+                blockRecord.job = null;
+              }
               return;
             }
           }
@@ -487,15 +549,42 @@
         })
         .catch(function (error) {
           if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
+          if (blockRecord.decideSeq !== decideSeq) return;
           app.stats.error('cache get: ' + error.message);
           enqueue(blockRecord, key, theme);
         });
     }
 
     function enqueue(blockRecord, key, theme) {
-      // A prerender already under way lands in this very card; queuing a second
-      // render for it would just duplicate ~240 ms of work.
-      if (blockRecord.job && blockRecord.job.background && !blockRecord.job.superseded) return;
+      var current = blockRecord.job;
+      // Idempotent per card: a live job for the same key is already the render
+      // this call would ask for (whether foreground or a prerender under way).
+      if (current && !current.superseded && !current.dropped) {
+        if (current.key === key) return;
+        current.superseded = true;
+      }
+      if (!blockRecord.visible) {
+        blockRecord.needsDecide = true;
+        return;
+      }
+      // Do not begin a synchronous mermaid render while the reader is still
+      // scrolling or typing: it would land in the middle of the gesture and
+      // steal the frame. Cache hits never reach here, so an already rendered
+      // diagram still appears instantly. A trailing decide re-checks the cache
+      // and only then starts the real work.
+      var inputQuiet = MMS.CONFIG.RENDER_INPUT_QUIET_MS || 0;
+      if (inputQuiet > 0 && typeof app.activityAge === 'function') {
+        var age = app.activityAge();
+        if (age < inputQuiet) {
+          if (!blockRecord.quietTimer) {
+            blockRecord.quietTimer = setTimeout(function () {
+              blockRecord.quietTimer = null;
+              if (!disposed) decide(blockRecord);
+            }, Math.max(16, inputQuiet - age + 10));
+          }
+          return;
+        }
+      }
       // Foreground work cancels queued background work: nothing the user is
       // looking at may wait behind a diagram nobody has scrolled to yet.
       if (app.queue.dropBackground) app.queue.dropBackground();
@@ -511,11 +600,22 @@
         // renders there is now a wait the reader can actually see, so the two
         // words have to mean two different things.
         onStart: function () {
-          if (blockRecord.card) blockRecord.card.showRendering();
+          if (blockRecord.card && blockRecord.job === job && !job.superseded) {
+            // Do not cover a diagram that is already on screen (e.g. the
+            // automatic vertical switch): the old figure is a better
+            // placeholder than an opaque skeleton.
+            if (blockRecord.card.state.phase !== 'ready' || blockRecord.shownSource !== blockRecord.source) {
+              blockRecord.card.showRendering();
+            }
+          }
         },
         stale: function () {
           return job.superseded || !blockRecord.block.isConnected;
         }
+      };
+      job.record = blockRecord;
+      job.onDrop = function () {
+        if (blockRecord.job === job) blockRecord.job = null;
       };
       blockRecord.job = job;
       blockRecord.uid = job.uid;
@@ -546,6 +646,8 @@
      */
     var bgTimer = null;
     var bgInflight = null;
+    /** One far-away prerender per quiet window; nearby cards are not rationed. */
+    var farPrerenderUsed = false;
     /**
      * Keys that already had a background attempt: an insertion-ordered set.
      *
@@ -615,12 +717,27 @@
     }
 
     /** The first offscreen fence that is stable, unrendered and not yet tried. */
+    function isNearViewport(el) {
+      // No geometry (unit-test stubs, jsdom) means "cannot tell" and counts as near.
+      if (!el || typeof el.getBoundingClientRect !== 'function') return 0;
+      try {
+        var rect = el.getBoundingClientRect();
+        var viewH = g.innerHeight || (g.document && g.document.documentElement && g.document.documentElement.clientHeight) || 800;
+        var range = viewH * 1.5;
+        if (rect.bottom < -range || rect.top > viewH + range) return Infinity;
+        return Math.abs(rect.top + rect.height / 2 - viewH / 2);
+      } catch (error) {
+        return 0;
+      }
+    }
+
+    /** The nearest offscreen fence, not the first in DOM order. Distance also
+        decides whether it is cheap to prerender now or one-per-quiet-window. */
     function pickBackgroundTarget() {
       var best = null;
+      var bestDistance = Infinity;
       roots.forEach(function (record) {
-        if (best) return;
         record.cards.forEach(function (blockRecord) {
-          if (best) return;
           if (blockRecord.visible || !blockRecord.block.isConnected) return;
           if (blockRecord.job || blockRecord.timer || blockRecord.dirty) return;
           if (!blockRecord.card || blockRecord.card.state.phase !== 'pending') return;
@@ -628,6 +745,9 @@
           if (blockRecord.fence && blockRecord.fence.overLong) return;
           if (bgAttempted.has(blockRecord.key)) return;
           if (app.negative.get(blockRecord.key)) return;
+          var distance = isNearViewport(blockRecord.card.el);
+          if (best && distance >= bestDistance) return;
+          bestDistance = distance;
           best = blockRecord;
         });
       });
@@ -636,6 +756,10 @@
 
     function startBackgroundRender(target) {
       if (disposed || bgInflight) return;
+      if (isNearViewport(target.card.el) === Infinity) {
+        if (farPrerenderUsed) return;
+        farPrerenderUsed = true;
+      }
       var job = {
         uid: uid('bg'),
         key: target.key,
@@ -651,6 +775,11 @@
       };
       target.job = job;
       bgInflight = job.uid;
+      job.record = target;
+      job.onDrop = function () {
+        if (target.job === job) target.job = null;
+        if (bgInflight === job.uid) bgInflight = null;
+      };
       if (app.stats) app.stats.note('prerenderScheduled');
       app.queue.push(job);
     }
@@ -663,22 +792,42 @@
       if (!prerenderEnabled() || bgTimer !== null || bgInflight) return;
       if (queueIsBusy()) return;
       if (app.activityAge() < MMS.CONFIG.PRERENDER_QUIET_MS) return;
+      // Input quiet is not the only quiet that matters: while the host is
+      // streaming an answer the DOM mutates continuously, and a ~240ms render
+      // started then lands exactly on the token paint the user is reading.
+      if (lastDomActivity && Date.now() - lastDomActivity < MMS.CONFIG.PRERENDER_QUIET_MS) return;
       var target = pickBackgroundTarget();
       if (!target) return;
-      bgTimer = idleBackground(function () {
+      var targetKey = target.key;
+      bgTimer = idleBackground(function (deadline) {
         bgTimer = null;
+        // A timeout-forced idle callback means the main thread is busy, not
+        // idle. Starting a synchronous render there is the opposite of what
+        // this gate is for; wait for a later quiet trigger.
+        if (deadline && deadline.didTimeout) return;
         if (!prerenderEnabled() || bgInflight || queueIsBusy()) return;
         if (app.activityAge() < MMS.CONFIG.PRERENDER_QUIET_MS) return;
-        if (target.visible || !target.block.isConnected || target.job) return;
-        noteAttempted(target.key);
+        if (lastDomActivity && Date.now() - lastDomActivity < MMS.CONFIG.PRERENDER_QUIET_MS) return;
+        if (target.visible || !target.block.isConnected || target.job || target.key !== targetKey) return;
+        if (!target.card || target.card.state.phase !== 'pending') return;
+        if (farPrerenderUsed && isNearViewport(target.card.el) === Infinity) return;
+        noteAttempted(targetKey);
         app.cache
-          .get(target.key)
+          .get(targetKey)
           .then(function (record) {
-            if (record || disposed) return; // already stored: nothing to prerender
+            if (record || disposed || bgInflight || queueIsBusy()) return; // already stored: nothing to prerender
+            if (!prerenderEnabled()) return;
+            if (app.activityAge() < MMS.CONFIG.PRERENDER_QUIET_MS) return;
+            if (lastDomActivity && Date.now() - lastDomActivity < MMS.CONFIG.PRERENDER_QUIET_MS) return;
+            if (target.visible || !target.block.isConnected || target.job || target.key !== targetKey) return;
+            if (!target.card || target.card.state.phase !== 'pending') return;
+            if (farPrerenderUsed && isNearViewport(target.card.el) === Infinity) return;
             startBackgroundRender(target);
           })
           .catch(function () {
-            startBackgroundRender(target);
+            if (!disposed && !target.job && target.key === targetKey && !target.visible && target.block.isConnected && target.card && target.card.state.phase === 'pending') {
+              startBackgroundRender(target);
+            }
           });
       });
     }
@@ -730,16 +879,46 @@
         return;
       }
       if (outcome.type === 'export') return; // handled by the export resolver
-      var target = findRecordByUid(outcome.uid);
+      var job = outcome.job || null;
+      var target = job && job.record ? job.record : findRecordByUid(outcome.uid);
       if (!target || !target.card) return;
-      if (target.job && target.job.uid !== outcome.uid) return; // superseded attempt
-      var background = !!(target.job && target.job.background);
-      if (background) bgInflight = null;
+      var legacy = !job;
+      var current = job ? target.job === job : (target.job ? target.job.uid === outcome.uid : target.uid === outcome.uid);
+      var background = job ? !!job.background : !!(target.job && target.job.background);
+      if (background) {
+        if (job && bgInflight === job.uid) bgInflight = null;
+        if (!job && bgInflight === outcome.uid) bgInflight = null;
+      }
+
+      function clearJob() {
+        if (target.job && (job ? target.job === job : target.job.uid === outcome.uid)) target.job = null;
+      }
+
+      // A real queue outcome always names the exact job it belongs to. Once a
+      // card has moved on (new source, new theme, newer job) the late result is
+      // dropped *before* it can touch the card or write a record under what is
+      // now a different key.
+      if (job) {
+        if (!current || job.superseded || job.dropped) {
+          clearJob();
+          if (background) schedulePrerender();
+          return;
+        }
+        if (outcome.key !== target.key) {
+          clearJob();
+          if (background) schedulePrerender();
+          return;
+        }
+      } else if (target.job && target.job.uid !== outcome.uid) {
+        return; // superseded synthetic attempt (unit-test channel)
+      }
 
       function finishBackground(kind) {
-        target.job = null;
+        clearJob();
+        if (job && bgInflight === job.uid) bgInflight = null;
+        if (!job && bgInflight === outcome.uid) bgInflight = null;
         if (app.stats) app.stats.note(kind);
-        app.stats.publish();
+        if (app.stats && app.stats.publish) app.stats.publish();
         // Chain the next candidate; a batch of offscreen diagrams is rendered
         // one idle window at a time, never as a burst.
         schedulePrerender();
@@ -747,12 +926,12 @@
 
       if (outcome.type === 'ready') {
         var record = app.cache.makeRecord({
-          key: target.key,
-          source: target.card.displaySource(target.source),
+          key: job ? job.key : target.key,
+          source: job ? job.source : target.card.displaySource(target.source),
           svg: outcome.svg,
           width: 0,
           height: 0,
-          theme: app.theme(),
+          theme: job ? job.theme : app.theme(),
           mermaidVersion: app.mermaidVersion(),
           renderId: outcome.renderId,
           scopeHash: app.scopeHash()
@@ -760,21 +939,38 @@
         var injected = target.card.showSvg(outcome.svg, outcome.renderId, {});
         if (!injected) {
           app.stats.error('injection rejected');
+          if (background) finishBackground('prerenderSkipped');
+          else {
+            clearJob();
+            schedulePrerender();
+          }
           return;
         }
         target.shownSource = target.source;
         var svg = target.card.getSvg();
         if (svg) {
-          try {
-            var box = svg.getBBox();
-            record.width = box.width;
-            record.height = box.height;
-          } catch (error) {
-            /* bbox unavailable: the skeleton simply has no fixed size */
+          // The viewBox/attributes are already the diagram's natural box. A
+          // getBBox() here forced a synchronous layout of the whole SVG right
+          // after it had thousands of inline styles written by paintFlow.
+          var vb = svg.getAttribute && svg.getAttribute('viewBox');
+          if (vb) {
+            var parts = vb.split(/[\s,]+/).map(Number);
+            if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+              record.width = parts[2];
+              record.height = parts[3];
+            }
+          }
+          if (!record.width || !record.height) {
+            record.width = parseFloat(svg.getAttribute && svg.getAttribute('width')) || 0;
+            record.height = parseFloat(svg.getAttribute && svg.getAttribute('height')) || 0;
           }
         }
         app.cache.put(record).catch(function () {});
         if (background) finishBackground('prerenderDone');
+        else {
+          clearJob();
+          schedulePrerender();
+        }
         return;
       }
 
@@ -785,6 +981,7 @@
           finishBackground('prerenderSkipped');
           return;
         }
+        clearJob();
         target.card.showError('渲染超时（15 秒）', true, '可以重试；若连续超时请点「重置渲染器」');
         return;
       }
@@ -797,8 +994,9 @@
           finishBackground('prerenderSkipped');
           return;
         }
+        clearJob();
         target.card.showError('渲染失败', true, message);
-        noteNegative(target.key);
+        noteNegative(job ? job.key : target.key);
         return;
       }
     }
@@ -823,10 +1021,23 @@
       roots.forEach(function (record) {
         record.cards.forEach(function (blockRecord) {
           if (!blockRecord.block.isConnected) return;
-          var key = keyFor(blockRecord.card.displaySource(blockRecord.source), blockRecord.block);
-          blockRecord.key = key;
-          blockRecord.card.key = key;
-          // Cache first: the other theme's SVG is usually already there.
+          // Invalidate whatever was in flight: its result belongs to the old
+          // theme and must never be injected or written under the new key.
+          if (blockRecord.job) {
+            blockRecord.job.superseded = true;
+            blockRecord.job = null;
+          }
+          // Only what the reader can currently see is re-rendered now. Cards
+          // scrolled far away keep their old figure and are brought up to date
+          // when they re-enter the viewport (IO sets visible and schedules a
+          // decide with the current theme). This turns a theme flip on a long
+          // conversation from O(all diagrams) into O(on-screen diagrams).
+          if (!blockRecord.visible) {
+            blockRecord.dirty = true;
+            blockRecord.needsDecide = true;
+            return;
+          }
+          blockRecord.dirty = false;
           decide(blockRecord);
         });
       });

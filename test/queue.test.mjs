@@ -197,3 +197,45 @@ test('cache writes are refused while a webfont is still settling', async () => {
   assert.equal(fontsSettled({}), true);
   assert.equal(fontsSettled(undefined), true);
 });
+
+test('dropBackground() notifies each dropped background job and leaves foreground alone', async () => {
+  const { MMS, stats } = await loadQueue();
+  const dropped = [];
+  const queue = MMS.createQueue({
+    renderer: { render: () => new Promise(() => {}), reset: () => {} },
+    stats,
+    timeoutMs: 10000,
+    onOutcome: () => {}
+  });
+  queue.push({ uid: 'fg-running', source: 'a' });
+  queue.push({ uid: 'bg-pending', background: true, source: 'a', onDrop: () => dropped.push('bg-pending') });
+  queue.push({ uid: 'fg-pending', source: 'a', onDrop: () => dropped.push('fg-pending') });
+  assert.equal(queue.dropBackground(), 1);
+  assert.deepEqual(dropped, ['bg-pending']);
+  assert.equal(queue.backgroundLength(), 0);
+  assert.equal(queue.length(), 1, 'foreground work stays queued');
+  queue.reset(); // clear the 10s timers this test's hung renderer armed
+});
+
+test('reset() releases a hung render immediately and notifies pending jobs', async () => {
+  const { MMS, stats } = await loadQueue();
+  let resets = 0;
+  const dropped = [];
+  const outcomes = [];
+  const queue = MMS.createQueue({
+    renderer: { render: () => new Promise(() => {}), reset: () => { resets += 1; } },
+    stats,
+    timeoutMs: 10000,
+    onOutcome: (o) => outcomes.push(o.type)
+  });
+  queue.push({ uid: 'hung', source: 'a' });
+  queue.push({ uid: 'next', source: 'a', onDrop: () => dropped.push('next') });
+  assert.equal(queue.isBusy(), true);
+  queue.reset();
+  assert.equal(queue.isBusy(), false, 'the slot is free right after reset');
+  assert.equal(resets, 1);
+  assert.deepEqual(dropped, ['next']);
+  assert.equal(queue.length(), 0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(outcomes, [], 'timers of the abandoned job were cleared');
+});

@@ -81,6 +81,13 @@
     MIN_RENDER_GAP_MS: 32,
     NEGATIVE_TTL_MS: 300000,
     STREAM_DEBOUNCE_MS: 300,
+    /**
+     * Wait this long after the last scroll/wheel/key/pointer event before
+     * starting a real (uncached) render. A ~240ms synchronous render begun
+     * mid-scroll is a dropped frame the user feels; stopping the gesture for
+     * two frames costs far less than competing with it.
+     */
+    RENDER_INPUT_QUIET_MS: 120,
     BATCH_MAX: 20,
     SCAN_IDLE_FALLBACK_MS: 0,
     ZOOM_MIN: 0.1,

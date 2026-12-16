@@ -108,7 +108,11 @@
   }
 
   function looksLikeMermaid(source) {
-    var line = firstMeaningfulLine(source);
+    // Only the first meaningful line matters. On an over-long fence (a pasted
+    // log inside a mermaid-tagged block) splitting the whole megabyte string is
+    // pure waste; the declaration is near the top or the fence is not Mermaid.
+    var head = source.length > 16384 ? source.slice(0, 16384) : source;
+    var line = firstMeaningfulLine(head);
     if (!line) return false;
     for (var i = 0; i < FIRST_LINE.length; i += 1) {
       if (FIRST_LINE[i].test(line)) return true;
@@ -132,7 +136,7 @@
    */
   var LANGUAGE_NAME = /^[a-z][a-z0-9+#.-]*$/;
 
-  function isMermaidBlock(block) {
+  function isMermaidBlock(block, rawSource) {
     if (!block || block.nodeType !== 1) return false;
     var label = readLanguageLabel(block);
     // The host falls back to a localized "code block" label when it does not
@@ -146,7 +150,7 @@
     }
     if (Object.prototype.hasOwnProperty.call(LONG_LANGS, label)) return true;
     if (hasLanguageClass(block)) return true;
-    return looksLikeMermaid(readSource(block));
+    return looksLikeMermaid(rawSource === undefined ? readSource(block) : rawSource);
   }
 
   function normalizeSource(text) {
@@ -239,7 +243,15 @@
       if (ch === '[') return array();
       if (ch === '"' || ch === "'") return str();
       var m = /^(true|false|null|undefined|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(src.slice(i));
-      if (!m) fail('unexpected token');
+      if (!m) {
+        // YAML flow maps allow bare scalar words (`curve: basis`). The init
+        // directive parser is JSON5-ish and used to stop at quoted strings
+        // only, which made an ordinary flow-map value look like a parse error.
+        var word = /^[A-Za-z_][A-Za-z0-9_-]*/.exec(src.slice(i));
+        if (!word) fail('unexpected token');
+        i += word[0].length;
+        return word[0];
+      }
       i += m[0].length;
       if (m[0] === 'true') return true;
       if (m[0] === 'false') return false;
@@ -390,11 +402,18 @@
       var inner = source.slice(open + 3, close);
       var rebuilt = null;
 
-      if (/^\s*init\s*:/.test(inner)) {
-        var braces = findBraces(inner, inner.indexOf(':'));
+      // Mirror Mermaid's own directive grammar instead of a narrower subset:
+      // `detectInit` accepts both `init` and `initialize`, and the directive
+      // regex makes the colon optional (`%%{init {...}}%%`). A directive that
+      // Mermaid honours but this scan does not is a governance bypass.
+      var nameMatch = /^\s*([A-Za-z_$][\w$]*)/.exec(inner);
+      var directiveName = nameMatch ? nameMatch[1].toLowerCase() : '';
+      if (directiveName === 'init' || directiveName === 'initialize') {
+        var rest = inner.slice(nameMatch[0].length).replace(/^\s*:\s*/, '').replace(/^\s+/, '');
+        var braces = findBraces(rest, 0);
         if (braces) {
           try {
-            var parsed = parseLoose(inner.slice(braces.start, braces.end + 1));
+            var parsed = parseLoose(rest.slice(braces.start, braces.end + 1));
             var kept = filterConfig(parsed, 0);
             var keys = Object.keys(kept);
             rejected = rejected || keys.length !== Object.keys(parsed).length;
@@ -500,9 +519,30 @@
         continue;
       }
       if (indent === configIndent + 2) {
-        var childKey = trimmed.split(':')[0].trim();
+        var childMap = /^([A-Za-z_][\w-]*)\s*:\s*(\{.*\})\s*$/.exec(trimmed);
+        var childKey = childMap ? childMap[1] : trimmed.split(':')[0].trim();
         if (isDeniedKey(childKey) || !TOP_ALLOWED[childKey]) {
           rejected = true;
+          keepSubtree = false;
+          continue;
+        }
+        if (childMap) {
+          // YAML flow map on one line: `flowchart: {htmlLabels: true}`. The
+          // line-level key check above only saw `flowchart`; the map's own
+          // keys have to go through the same recursive filter.
+          try {
+            var rawMap = parseLoose(childMap[2]);
+            var wrapper = {};
+            wrapper[childKey] = rawMap;
+            var keptMap = filterConfig(wrapper, 0);
+            var keptChild = keptMap[childKey];
+            if (Object.keys(keptChild || {}).length !== Object.keys(rawMap).length) rejected = true;
+            if (keptChild && Object.keys(keptChild).length) {
+              out.push(line.slice(0, line.indexOf(childKey)) + childKey + ': ' + JSON.stringify(keptChild));
+            }
+          } catch (error) {
+            rejected = true;
+          }
           keepSubtree = false;
           continue;
         }
@@ -520,6 +560,23 @@
             keepSubtree = false;
             continue;
           }
+          var deepMap = /^([A-Za-z_][\w-]*)\s*:\s*(\{.*\})\s*$/.exec(trimmed);
+          if (deepMap) {
+            try {
+              var rawDeep = parseLoose(deepMap[2]);
+              var keptDeep = filterConfig(rawDeep, 1);
+              if (Object.keys(keptDeep).length !== Object.keys(rawDeep).length) rejected = true;
+              if (Object.keys(keptDeep).length) {
+                out.push(line.slice(0, line.indexOf(deepMap[1])) + deepMap[1] + ': ' + JSON.stringify(keptDeep));
+              } else {
+                keepSubtree = false;
+              }
+            } catch (error) {
+              rejected = true;
+              keepSubtree = false;
+            }
+            continue;
+          }
           keepSubtree = true;
           out.push(line);
           continue;
@@ -534,7 +591,14 @@
   }
 
   function stripGovernanceKeys(source) {
-    var result = stripInitDirectives(source);
+    // BOM and leading blank lines are removed by normalizeSource() *after*
+    // this pass. Do that part first, or a BOM hides the frontmatter from
+    // stripFrontmatter() and then disappears, handing Mermaid an unfiltered
+    // config block.
+    var cleaned = String(source === null || source === undefined ? '' : source)
+      .replace(/^\uFEFF/, '')
+      .replace(/^(?:[ \t]*\r?\n)+/, '');
+    var result = stripInitDirectives(cleaned);
     var fm = stripFrontmatter(result.source);
     return { source: normalizeSource(fm.source), rejected: result.rejected || fm.rejected };
   }
@@ -568,8 +632,8 @@
 
   /** Everything the renderer needs from one candidate node, or null. */
   function parseFence(block) {
-    if (!isMermaidBlock(block)) return null;
     var raw = readSource(block);
+    if (!isMermaidBlock(block, raw)) return null;
     // Bound the work by the same number that bounds rendering, *before* doing
     // any of it: stripping walks every directive in the text, so a 200 KB fence
     // (a pasted log inside a ```mermaid block) used to be fully parsed — and

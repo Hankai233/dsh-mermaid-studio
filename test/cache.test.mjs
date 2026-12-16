@@ -293,3 +293,32 @@ test('dropDatabase() clears the counter instead of carrying it over', async () =
   assert.equal(idb.size(), 1);
   assert.equal(idb.bytes(), 600);
 });
+
+test('concurrent L2 misses for one key share a single read', async () => {
+  const idb = createIdb();
+  const { MMS, stats } = await loadCache(idb);
+  const cache = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  await cache.open();
+  const first = cache.get('same-key');
+  const second = cache.get('same-key');
+  assert.equal(first, second, 'the second caller joins the in-flight read');
+  assert.equal(await first, null);
+  const third = cache.get('same-key');
+  assert.notEqual(third, first, 'after settling a fresh read is allowed');
+  await third;
+});
+
+test('sweep() seeds the byte total so the first put does not read the store again', async () => {
+  const idb = createIdb();
+  const { MMS, stats } = await loadCache(idb);
+  const seed = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  await seed.put(record(seed, MMS, 'a', 600, 1));
+
+  const cache = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  await cache.open();
+  await cache.sweep();
+  const afterSweep = idb.calls.getAll;
+  await cache.put(record(cache, MMS, 'b', 600, 2));
+  assert.equal(idb.calls.getAll, afterSweep, 'put reused the total from sweep');
+  assert.equal(idb.size(), 2);
+});

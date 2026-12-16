@@ -145,8 +145,7 @@
     if (insideForeign) return ALLOWED_FOREIGN[name] === 1;
     return (
       ALLOWED_ELEMENTS[name] === 1 ||
-      FILTER_ELEMENTS[name] === 1 ||
-      name.slice(0, 2) === 'fe'
+      FILTER_ELEMENTS[name] === 1
     );
   }
 
@@ -310,6 +309,60 @@
     return result.css;
   }
 
+  var SAFE_RENDER_ID = /^mms-[A-Za-z0-9_-]{1,80}$/;
+
+  /**
+   * Split a selector list on its *top-level* commas. A selector such as
+   * `.a:is(.b, .c)` is one selector, not two; splitting on every comma rewrote
+   * it into `.a:is(.b, #id .c)` and changed what it matched.
+   */
+  function splitSelectorList(selector) {
+    var parts = [];
+    var start = 0;
+    var round = 0;
+    var square = 0;
+    var quote = '';
+    var text = String(selector || '');
+    for (var i = 0; i < text.length; i += 1) {
+      var ch = text.charAt(i);
+      if (quote) {
+        if (ch === '\\') i += 1;
+        else if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (ch === '(') round += 1;
+      else if (ch === ')') round = Math.max(0, round - 1);
+      else if (ch === '[') square += 1;
+      else if (ch === ']') square = Math.max(0, square - 1);
+      else if (ch === ',' && round === 0 && square === 0) {
+        parts.push(text.slice(start, i));
+        start = i + 1;
+      }
+    }
+    parts.push(text.slice(start));
+    return parts;
+  }
+
+  /** Prefix every top-level selector in a list with the render root's id. */
+  function scopeSelectorList(selector, renderId) {
+    var segments = splitSelectorList(selector);
+    var kept = [];
+    var head = '#' + renderId;
+    for (var i = 0; i < segments.length; i += 1) {
+      var seg = segments[i].trim();
+      if (!seg) continue;
+      // A selector is already scoped only when it *starts* with our id and
+      // that id ends there. `:not(#renderId)` contains the same substring but
+      // matches outside the diagram, so a substring test is not a scope.
+      var tail = seg.charAt(head.length);
+      var sameId = seg.indexOf(head) === 0 &&
+        !(tail && /[A-Za-z0-9_\-\u00A0-\uFFFF\\]/.test(tail));
+      kept.push(sameId ? seg : head + ' ' + seg);
+    }
+    return kept.join(',');
+  }
+
   function rebuildStyleText(text, renderId) {
     var out = [];
     if (typeof g.CSSStyleSheet !== 'function') return { css: '', dropped: 1 };
@@ -325,15 +378,7 @@
     var emitted = 0;
 
     function rewriteSelector(selector) {
-      var segments = [].concat(selector.trim().split(','));
-      var kept = [];
-      for (var i = 0; i < segments.length; i += 1) {
-        var seg = segments[i].trim();
-        if (!seg) continue;
-        if (seg.indexOf('#' + renderId) >= 0) kept.push(seg);
-        else kept.push('#' + renderId + ' ' + seg);
-      }
-      return kept.join(',');
+      return scopeSelectorList(selector, renderId);
     }
 
     function rewriteStyleRule(rule) {
@@ -434,6 +479,12 @@
       if (typeof svgString !== 'string' || !svgString) {
         throw new SanitizeError('parse', 'empty svg');
       }
+      // The id is interpolated into every rewritten CSS selector. A cached
+      // record is untrusted input, so a value such as `x, body` must never get
+      // that far: only the ids this plugin generates are accepted.
+      if (typeof renderId !== 'string' || !SAFE_RENDER_ID.test(renderId)) {
+        throw new SanitizeError('blocked', 'invalid render id');
+      }
       var input = svgString;
       var parsed = parseSvgDocument(input);
       var root = parsed.root;
@@ -443,6 +494,7 @@
       var droppedRules = 0;
       var styleTexts = [];
       var blocked = null;
+      var idRegistry = {};
 
       function walk(el, insideForeign, depth) {
         if (blocked) return;
@@ -464,6 +516,8 @@
           blocked = 'element <' + name + '> is not allowed';
           return;
         }
+        var ownId = el.getAttribute && el.getAttribute('id');
+        if (ownId && !Object.prototype.hasOwnProperty.call(idRegistry, ownId)) idRegistry[ownId] = el;
 
         // Attributes: whitelist on names, validate the ones that can fetch.
         var attrs = Array.prototype.slice.call(el.attributes || []);
@@ -527,6 +581,9 @@
       // <use> chains: bounded depth and count, so a self-referencing graph
       // cannot hang the compositor after injection.
       var uses = root.getElementsByTagName('use');
+      function lookupId(id) {
+        return Object.prototype.hasOwnProperty.call(idRegistry, id) ? idRegistry[id] : null;
+      }
       for (var u = 0; u < uses.length; u += 1) {
         var depth = 0;
         var node = uses[u];
@@ -539,7 +596,10 @@
             break;
           }
           seen[href] = 1;
-          var target = root.querySelector(href);
+          // Resolve by exact id, never through querySelector: ids generated
+          // from Chinese titles or containing `.`/`:` are valid here and are
+          // either a selector syntax error or a silently different selector.
+          var target = lookupId(href.slice(1));
           node = target;
           depth += 1;
         }
@@ -581,6 +641,7 @@
      breaks silently; everything else here needs a real DOM. Not runtime API. */
   MMS.SANITIZE_INTERNALS = {
     filterDeclarations: filterDeclarations,
+    scopeSelectorList: scopeSelectorList,
     attrValueAllowed: attrValueAllowed,
     styleDeclValueAllowed: styleDeclValueAllowed,
     textWithinLimit: textWithinLimit,

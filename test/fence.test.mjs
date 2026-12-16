@@ -310,3 +310,54 @@ test('cache-key version never evaluates the 3.5 MB engine', async () => {
   renderer.reset();
   assert.equal(engineCalls, 2, 'reset() abandons the stuck instance');
 });
+
+test('governance stripping mirrors mermaid init/initialize grammar', async () => {
+  const MMS = await loadMMS();
+  const initialize = MMS.fence.stripGovernanceKeys(
+    '%%{initialize: {"securityLevel":"loose","theme":"dark"}}%%\ngraph TD\n A-->B'
+  );
+  assert.equal(initialize.rejected, true);
+  assert.ok(!initialize.source.includes('securityLevel'));
+  assert.ok(initialize.source.includes('"theme":"dark"'));
+  assert.ok(initialize.source.includes('graph TD'));
+
+  const noColon = MMS.fence.stripGovernanceKeys(
+    '%%{init {"htmlLabels": true, "fontFamily": "evil"}}%%\ngraph TD\n A-->B'
+  );
+  assert.equal(noColon.rejected, true);
+  assert.ok(!noColon.source.includes('htmlLabels'));
+  assert.ok(!noColon.source.includes('fontFamily'));
+  assert.ok(noColon.source.includes('graph TD'));
+
+  const spaced = MMS.fence.stripGovernanceKeys(
+    '%%{ initialize : {"flowchart": {"htmlLabels": true, "curve": "basis"}} }%%\ngraph TD\n A-->B'
+  );
+  assert.ok(!spaced.source.includes('htmlLabels'));
+  assert.ok(spaced.source.includes('"curve":"basis"'));
+});
+
+test('frontmatter filtering survives a BOM, leading blank lines and flow maps', async () => {
+  const MMS = await loadMMS();
+  const bom = MMS.fence.stripGovernanceKeys(
+    '\uFEFF---\nconfig:\n  securityLevel: loose\n  flowchart:\n    htmlLabels: true\n---\ngraph TD\n A-->B'
+  );
+  assert.equal(bom.rejected, true);
+  assert.ok(!bom.source.includes('securityLevel'));
+  assert.ok(!bom.source.includes('htmlLabels'));
+  assert.ok(bom.source.startsWith('---'));
+
+  const blanks = MMS.fence.stripGovernanceKeys(
+    '\n\n  \n---\nconfig:\n  themeVariables:\n    primaryColor: "#f00"\n---\ngraph TD\n A-->B'
+  );
+  assert.equal(blanks.rejected, true);
+  assert.ok(!blanks.source.includes('themeVariables'));
+
+  const flow = MMS.fence.stripGovernanceKeys(
+    '---\ntitle: T\nconfig:\n  flowchart: {htmlLabels: true, curve: basis}\n---\ngraph TD\n A-->B'
+  );
+  assert.equal(flow.rejected, true);
+  assert.ok(!flow.source.includes('htmlLabels'), flow.source);
+  assert.ok(flow.source.includes('curve'));
+  assert.ok(flow.source.includes('basis'));
+  assert.ok(flow.source.includes('title: T'));
+});

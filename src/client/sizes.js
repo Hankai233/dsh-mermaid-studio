@@ -44,6 +44,8 @@
      * crossing `max` prunes immediately, and a quota error prunes and retries.
      */
     var known = -1;
+    /** Last box written per row: identical re-writes are a no-op. */
+    var lastWritten = new Map();
     /** Writes since the last full count: a cheap re-sync bound against drift. */
     var drift = 0;
     /** Another tab or the host may add/remove rows; recount this often, not each write. */
@@ -139,6 +141,7 @@
       for (var i = 0; i < doomed.length; i += 1) {
         try {
           ls.removeItem(doomed[i].name);
+          lastWritten.delete(doomed[i].name);
           removed += 1;
         } catch (error) {
           break;
@@ -170,9 +173,13 @@
         if (!isFinite(h) || h <= 0) return false;
         var w = Number(width);
         var name = rowKey(key);
+        var rw = isFinite(w) && w > 0 ? Math.round(w) : 0;
+        var rh = Math.round(h);
+        var memo = lastWritten.get(name);
+        if (memo && memo.w === rw && memo.h === rh) return true;
         var payload = JSON.stringify({
-          w: isFinite(w) && w > 0 ? Math.round(w) : 0,
-          h: Math.round(h),
+          w: rw,
+          h: rh,
           at: Date.now()
         });
         var existed = false;
@@ -203,6 +210,7 @@
           return true;
         }
         accountWrite(existed);
+        lastWritten.set(name, { w: rw, h: rh });
         if (known > max) prune(Math.floor(max * 0.75));
         return true;
       },
@@ -218,6 +226,7 @@
           return; // nothing to undo
         }
         if (existed && known > 0) known -= 1;
+        lastWritten.delete(name);
       },
       /** Cold-start estimate: a diagram's height tracks its line count, weakly. */
       guess: function (source) {
@@ -241,6 +250,7 @@
           }
         }
         known = Math.max(0, names.length - removed);
+        lastWritten.clear();
         drift = 0;
         return removed;
       },

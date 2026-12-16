@@ -31,6 +31,7 @@
 
     var pending = [];
     var running = null;
+    var activeControl = null;
     var breakerOpen = false;
     var consecutiveTimeouts = 0;
     /** When the last render settled; pump() waits `cooldownMs` after it. */
@@ -105,6 +106,7 @@
         onOutcome({
           type: 'timeout',
           uid: job.uid,
+          job: job,
           key: job.key,
           breaker: true, // distinguishes this from a render that really timed out
           error: new Error('renderer breaker is open; render skipped')
@@ -124,7 +126,11 @@
 
     function start(job) {
       running = job;
-      if (job.uid && typeof job.onStart === 'function') job.onStart();
+      try {
+        if (job.uid && typeof job.onStart === 'function') job.onStart();
+      } catch (error) {
+        if (stats) stats.error('onStart: ' + error.message);
+      }
 
       var startedAt = now();
       windows.push({ start: startedAt, end: 0 });
@@ -138,6 +144,7 @@
       function finish(kind, payload) {
         if (settled) return;
         settled = true;
+        if (activeControl === control) activeControl = null;
         clearTimeout(timer);
         clearTimeout(abandonTimer);
         running = null;
@@ -163,6 +170,7 @@
           onOutcome({
             type: kind,
             uid: job.uid,
+            job: job,
             key: job.key,
             renderId: payload && payload.renderId,
             svg: payload && payload.svg,
@@ -178,6 +186,7 @@
       function releaseSlot() {
         if (settled) return;
         settled = true;
+        if (activeControl === control) activeControl = null;
         clearTimeout(timer);
         clearTimeout(abandonTimer);
         running = null;
@@ -193,6 +202,20 @@
         pump();
       }
 
+      var control = {
+        settleForReset: function () {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          clearTimeout(abandonTimer);
+          running = null;
+          closeWindow(now());
+          lastEndedAt = now();
+          lastDurationMs = 0;
+        }
+      };
+      activeControl = control;
+
       var promise;
       try {
         promise = renderer.render(job);
@@ -207,14 +230,8 @@
         // A background job must never feed the breaker: two stuck prerenders
         // would otherwise lock out every render the user can actually see.
         if (!job.background) noteTimeout();
-        // Report the timeout, keep the slot: the engine is still running.
-        onOutcome({
-          type: 'timeout',
-          uid: job.uid,
-          key: job.key,
-          error: new Error('render timed out after ' + timeoutMs + 'ms')
-        });
-
+        // Install the escape hatch *before* reporting: a throwing listener must
+        // not be able to prevent the slot from ever being released.
         abandonTimer = setTimeout(function () {
           if (settled) return;
           isolated = true;
@@ -226,6 +243,18 @@
           }
           releaseSlot();
         }, timeoutMs);
+        // Report the timeout, keep the slot: the engine is still running.
+        try {
+          onOutcome({
+            type: 'timeout',
+            uid: job.uid,
+            job: job,
+            key: job.key,
+            error: new Error('render timed out after ' + timeoutMs + 'ms')
+          });
+        } catch (error) {
+          if (stats) stats.error('onOutcome: ' + error.message);
+        }
       }, timeoutMs);
 
       promise.then(
@@ -290,10 +319,21 @@
       }
       var job = pending.shift();
       if (job && job.stale && job.stale()) {
+        job.dropped = true;
+        notifyDropped(job);
         pump();
         return;
       }
       if (job) start(job);
+    }
+
+    function notifyDropped(job) {
+      if (!job || typeof job.onDrop !== 'function') return;
+      try {
+        job.onDrop();
+      } catch (error) {
+        if (stats) stats.error('onDrop: ' + error.message);
+      }
     }
 
     function push(job) {
@@ -333,13 +373,20 @@
     /** Drop every queued background job; a running one cannot be aborted. */
     function dropBackground() {
       var kept = [];
-      var dropped = 0;
+      var dropped = [];
       for (var i = 0; i < pending.length; i += 1) {
-        if (pending[i] && pending[i].background) dropped += 1;
+        if (pending[i] && pending[i].background) dropped.push(pending[i]);
         else kept.push(pending[i]);
       }
       pending = kept;
-      return dropped;
+      // A dropped job will never emit an outcome. Its owner (the prerender
+      // state machine) has to be told, or it keeps waiting forever for a job
+      // that no longer exists.
+      for (var d = 0; d < dropped.length; d += 1) {
+        dropped[d].dropped = true;
+        notifyDropped(dropped[d]);
+      }
+      return dropped.length;
     }
 
     function clear() {
@@ -350,13 +397,26 @@
     function reset() {
       breakerOpen = false;
       consecutiveTimeouts = 0;
+      var abandoned = pending;
       pending = [];
+      for (var i = 0; i < abandoned.length; i += 1) {
+        abandoned[i].dropped = true;
+        notifyDropped(abandoned[i]);
+      }
       if (pumpTimer !== null) {
         clearTimeout(pumpTimer);
         pumpTimer = null;
       }
       lastEndedAt = -Infinity;
       if (stats) stats.queueBreaker = 0;
+      // A hung render still owns the slot until its abandon timer fires; a
+      // manual reset is an explicit escape hatch, so release it now. Setting
+      // `settled` first makes the late promise resolution a no-op.
+      if (activeControl) {
+        var control = activeControl;
+        activeControl = null;
+        control.settleForReset();
+      }
       renderer.reset();
     }
 

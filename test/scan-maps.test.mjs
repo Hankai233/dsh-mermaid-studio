@@ -413,3 +413,73 @@ test('a card already showing this source keeps its figure instead of flashing th
   assert.ok(await waitFor(() => card.calls.showPending === 2, 500), 'a different source may show the skeleton');
   assert.equal(card.state.phase, 'pending');
 });
+
+test('a dropped background job releases its owner so prerender can continue', async (t) => {
+  const env = await boot({
+    sources: ['graph TD\n A --> B', 'graph TD\n C --> D'],
+    lazy: true,
+    prerender: true
+  });
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  assert.ok(await waitFor(() => scanner.cardCount() === 2, 1000));
+  env.doc.hidden = false;
+  env.activity.on = true;
+
+  const first = await nextAttempt(env, scanner);
+  assert.ok(first, 'the first prerender was scheduled');
+  assert.equal(scanner.prerenderState().inflight, first.uid);
+  assert.equal(first.record.job, first);
+
+  // What queue.dropBackground() invokes for a dropped pending job.
+  first.onDrop();
+  assert.equal(scanner.prerenderState().inflight, null, 'bgInflight must not stay latched');
+  assert.equal(first.record.job, null, 'the card no longer thinks a prerender is in flight');
+
+  const second = await nextAttempt(env, scanner);
+  assert.ok(second, 'prerender continues with the next distinct key');
+  assert.notEqual(second.key, first.key);
+  scanner.outcomeHandler({ type: 'timeout', uid: second.uid, job: second, key: second.key });
+  assert.equal(scanner.prerenderState().inflight, null);
+});
+
+test('a stale job outcome is ignored before it can render or cache under a changed key', async (t) => {
+  const env = await boot({ sources: ['graph TD\n A --> B'], lazy: false, prerender: false });
+  let puts = 0;
+  env.app.cache.put = function () { puts += 1; return Promise.resolve(false); };
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+
+  assert.ok(await waitFor(() => env.queue.pushes.length === 1, 1500), 'first job queued after debounce');
+  const stale = env.queue.pushes[0];
+  env.app.theme = () => 'dark';
+  scanner.rerenderAll();
+  assert.equal(stale.superseded, true, 'theme change invalidates the in-flight job');
+  assert.ok(await waitFor(() => env.queue.pushes.length === 2, 500), 'new theme job queued');
+  const fresh = env.queue.pushes[1];
+  assert.notEqual(fresh.key, stale.key);
+
+  scanner.outcomeHandler({
+    type: 'ready',
+    job: stale,
+    uid: stale.uid,
+    key: stale.key,
+    svg: '<svg viewBox="0 0 10 10"></svg>',
+    renderId: 'mms-test'
+  });
+  const card = env.created[0].card;
+  assert.equal(card.calls.showSvg, 0, 'the old diagram is not injected');
+  assert.equal(puts, 0, 'the old result is not cached under the new key');
+  assert.equal(stale.record.job, fresh, 'the current job is untouched');
+});
+
+test('rerenderAll skips off-screen cards instead of rendering the whole conversation', async (t) => {
+  const env = await boot({ sources: ['graph TD\n A --> B', 'graph TD\n C --> D'], lazy: true, prerender: false });
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  assert.ok(await waitFor(() => scanner.cardCount() === 2, 1000));
+  scanner.rerenderAll();
+  await delay(10);
+  assert.equal(env.seenKeys.length, 0, 'no cache lookup or render for cards outside the viewport');
+  assert.equal(env.queue.pushes.length, 0);
+});

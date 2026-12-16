@@ -135,17 +135,29 @@
       return version && version !== 'unknown' ? version : 'unknown-version';
     }
 
-    function fontFamily(block) {
+    /**
+     * One computed-style read yields both the family the engine needs and the
+     * font identity in the cache key. This used to take three reads per key
+     * computation (themeRevision, fontCode, fontFamily).
+     */
+    function fontSample(block) {
+      var fallback = 'ui-monospace, SFMono-Regular, Menlo, monospace';
       try {
-        var node = block || (g.document && g.document.querySelector('.md-code-block code'));
+        var node = block || (g.document && g.document.querySelector('.md-code-block code')) || (g.document && g.document.body);
         if (node && g.getComputedStyle) {
-          var family = g.getComputedStyle(node).fontFamily;
-          if (family) return family;
+          var style = g.getComputedStyle(node);
+          var family = style.fontFamily || fallback;
+          var text = (family || 'na').replace(/\s+/g, ' ').trim() || 'na';
+          return { family: family, code: text + '/' + (style.fontSize || 'na') };
         }
       } catch (error) {
         /* fall through to the static stack */
       }
-      return 'ui-monospace, SFMono-Regular, Menlo, monospace';
+      return { family: fallback, code: 'na/na' };
+    }
+
+    function fontFamily(block) {
+      return fontSample(block).family;
     }
 
     /**
@@ -155,6 +167,12 @@
      * shared scope can never be mistaken for per-session isolation.
      */
     function computeScope() {
+      var href = '';
+      try {
+        href = (g.location && g.location.href) || '';
+      } catch (error) {
+        href = '';
+      }
       var root = null;
       try {
         root = g.document ? g.document.querySelector(MMS.fence.SELECTORS.root) : null;
@@ -162,11 +180,15 @@
         root = null;
       }
 
+      if (root) {
+        var cached = scopeState.byRoot.get(root);
+        if (cached && cached.href === href) return cached.hash;
+      }
+
       var id = null;
       var source = 'none';
 
       try {
-        var href = (g.location && g.location.href) || '';
         var match = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(href);
         if (match) {
           id = match[1];
@@ -212,9 +234,7 @@
       }
 
       if (root && id) {
-        var known = scopeState.byRoot.get(root);
-        if (known === hash) return hash;
-        scopeState.byRoot.set(root, hash);
+        scopeState.byRoot.set(root, { hash: hash, href: href });
       }
       return hash;
     }
@@ -246,6 +266,7 @@
       theme: theme,
       mermaidVersion: mermaidVersion,
       fontFamily: fontFamily,
+      fontSample: fontSample,
       scopeHash: computeScope,
       nextRenderId: function (base) {
         return renderer.nextRenderId(base);
@@ -290,6 +311,11 @@
           delete g[MMS.CONFIG.STATS_KEY];
         } catch (error) {
           g[MMS.CONFIG.STATS_KEY] = undefined;
+        }
+        try {
+          if (g.__mmsDebug && g.__mmsDebug.app === app) delete g.__mmsDebug;
+        } catch (error) {
+          /* non-fatal */
         }
       }
     };
