@@ -645,6 +645,29 @@
       return { root: root, nodes: nodes, droppedRules: droppedRules };
     }
 
+    // Mermaid scopes selectors and fragment IDs with renderId. A second live
+    // clone needs its own namespace, while the cached template stays immutable.
+    var cloneSeq = 0;
+    function importDiagram(root, renderId) {
+      var doc = g.document;
+      var svg = doc.importNode(root, true);
+      if (!doc.getElementById || !doc.getElementById(renderId)) return svg;
+      var next;
+      do { next = 'mms-copy-' + (++cloneSeq); } while (doc.getElementById(next));
+      function rewrite(node) {
+        for (var attr of node.attributes) {
+          if (attr.name === 'id' || attr.name === 'aria-labelledby' || attr.name === 'aria-describedby' ||
+              attr.value.indexOf('#' + renderId) >= 0) {
+            attr.value = attr.value.split(renderId).join(next);
+          }
+        }
+        if (node.localName === 'style') node.textContent = node.textContent.split('#' + renderId).join('#' + next);
+      }
+      rewrite(svg);
+      svg.querySelectorAll('style,[id],[href],[*|href],[aria-labelledby],[aria-describedby],[style],[fill],[stroke],[filter],[mask],[clip-path],[marker-start],[marker-mid],[marker-end]').forEach(rewrite);
+      return svg;
+    }
+
     /** The single injection exit: sanitize detached, then import + replace. */
     function inject(container, svgString, renderId, templateId) {
       if (typeof templateId === 'string' && templateId) {
@@ -653,14 +676,14 @@
           // Refresh LRU position.
           templates.delete(templateId);
           templates.set(templateId, tpl);
-          var cached = g.document.importNode(tpl.root, true);
+          var cached = importDiagram(tpl.root, renderId);
           container.replaceChildren(cached);
           if (stats && typeof stats.note === 'function') stats.note('sanitizeTemplateHits', 1);
           return { svg: cached, nodes: tpl.nodes, droppedRules: tpl.droppedRules, template: true };
         }
       }
       var result = sanitize(svgString, renderId);
-      var imported = g.document.importNode(result.root, true);
+      var imported = importDiagram(result.root, renderId);
       container.replaceChildren(imported);
       if (typeof templateId === 'string' && templateId) {
         storeTemplate(templateId, {

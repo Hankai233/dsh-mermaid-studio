@@ -371,6 +371,12 @@
         deferPump(wait);
         return;
       }
+      // Input can resume after enqueue, including during a previous render.
+      var delay = options.startDelay ? options.startDelay() : 0;
+      if (delay > 0) {
+        deferPump(delay);
+        return;
+      }
       var job = pending.shift();
       if (job && job.stale && job.stale()) {
         job.dropped = true;

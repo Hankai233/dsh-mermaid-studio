@@ -614,6 +614,7 @@
     root.appendChild(viewport);
     root.appendChild(status);
 
+    var inViewer = false;
     var controller = MMS.createViewport({
       viewport: viewport,
       stage: stage,
@@ -750,7 +751,7 @@
         // full layout of a 3693 px SVG (measured: a 191 ms long task on first
         // render), and fitWidth() already centres what it needs to.
         requestAnimationFrame(function () {
-          controller.fitWidth();
+          if (!disposed && stage.firstElementChild === result.svg) controller.fitWidth();
         });
         if (meta && meta.clamped) flash('图过大，已按比例缩放');
         notifyControls('ready');
@@ -934,10 +935,22 @@
       },
       toggleColors: toggleColors,
       toggleLayout: toggleLayout,
+      suspend: function () {
+        if (disposed || inViewer || state.phase !== 'ready' || viewport.hasAttribute('data-dragging')) return false;
+        undoColors = null;
+        stage.replaceChildren();
+        state.sanitized = null;
+        state.svgString = null;
+        controller.releaseContent();
+        setPhase('suspended');
+        return true;
+      },
       pauseLayout: function () {
+        inViewer = true;
         controller.pause();
       },
       resumeLayout: function () {
+        inViewer = false;
         controller.resume();
       },
       subscribe: function (listener) {

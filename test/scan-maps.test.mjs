@@ -152,7 +152,8 @@ async function boot(options) {
   if (options.lazy) {
     // Observing but never intersecting: every card stays offscreen, which is
     // exactly the state prerender is allowed to work on.
-    sandbox.IntersectionObserver = function IntersectionObserver() {
+    sandbox.IntersectionObserver = function IntersectionObserver(cb) {
+      sandbox.intersect = (card, visible) => cb([{ target: card.el, isIntersecting: visible }]);
       this.observe = function () {};
       this.unobserve = function () {};
       this.disconnect = function () {};
@@ -476,7 +477,7 @@ test('a stale job outcome is ignored before it can render or cache under a chang
   const card = env.created[0].card;
   assert.equal(card.calls.showSvg, 0, 'the old diagram is not injected');
   assert.equal(puts, 0, 'the old result is not cached under the new key');
-  assert.equal(stale.record.job, fresh, 'the current job is untouched');
+  assert.equal(stale.record.job.flight, fresh, 'the current subscription still points to the new render');
 });
 
 test('rerenderAll skips off-screen cards instead of rendering the whole conversation', async (t) => {
@@ -510,4 +511,99 @@ test('inserting or removing a child node inside an existing code block re-examin
     { type: 'childList', target: codeNode, addedNodes: [], removedNodes: [{ nodeType: 3, parentNode: codeNode, parentElement: codeNode }] }
   ]);
   assert.ok(await waitFor(() => parses > before, 500), 'owning block was re-examined through the childList fallback');
+});
+
+async function visibleScanner(t, sources) {
+  const env = await boot({ sources, lazy: true, prerender: true });
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  const cards = env.created.map(entry => entry.card);
+  for (const card of cards) env.sandbox.intersect(card, true);
+  return { ...env, scanner, cards };
+}
+
+test('identical cold misses share one render even if the first owner leaves', async t => {
+  const { scanner, queue, cards, sandbox } = await visibleScanner(t, ['graph TD\nA-->B', 'graph TD\nA-->B']);
+  await delay(350);
+  assert.equal(queue.pushes.length, 1);
+  sandbox.intersect(cards[0], false);
+  const job = queue.pushes[0];
+  assert.equal(job.stale(), false);
+  scanner.outcomeHandler({ type: 'ready', job, key: job.key, svg: '<svg/>', renderId: job.renderId });
+  assert.deepEqual(cards.map(c => c.calls.showSvg), [0, 1]);
+});
+
+test('leaving the viewport invalidates pending work and allows re-entry', async t => {
+  const { queue, cards, sandbox } = await visibleScanner(t, ['graph TD\nA-->B']);
+  await waitFor(() => queue.pushes.length);
+  sandbox.intersect(cards[0], false);
+  assert.equal(queue.pushes[0].stale(), true);
+  sandbox.intersect(cards[0], true);
+  assert.ok(await waitFor(() => queue.pushes.length === 2));
+});
+
+test('an offscreen edit invalidates the old cache identity before prerender', async t => {
+  const env = await boot({ sources: ['graph TD\nA-->B'], lazy: true, prerender: true });
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  const initial = scanner.debug()[0].key;
+  env.blocks[0]._source += '-->C';
+  scanner.rescan();
+  await delay(650);
+  env.doc.hidden = false;
+  env.activity.on = true;
+  const job = await nextAttempt(env, scanner);
+  assert.ok(job);
+  assert.notEqual(job.key.slice(0, 16), initial);
+  assert.equal(job.source, env.blocks[0]._source);
+});
+
+test('a late cache read cannot inject the preceding stream revision', async t => {
+  const env = await boot({ sources: ['graph TD\nA-->B'], lazy: true });
+  let resolveRead;
+  env.app.cache.get = () => new Promise(resolve => { resolveRead = resolve; });
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  const card = env.created[0].card;
+  env.sandbox.intersect(card, true);
+  await waitFor(() => resolveRead);
+  env.blocks[0]._source += '-->C';
+  scanner.rescan();
+  resolveRead({svg: '<svg/>', renderId: 'mms-old'});
+  await Promise.resolve();
+  assert.equal(card.calls.showSvg, 0);
+});
+
+test('cache hits are mounted in separate frames and distant cards release their SVG', async t => {
+  const env = await boot({ sources: ['graph TD\nA-->B', 'graph TD\nC-->D'], lazy: true });
+  const frames = [];
+  env.sandbox.requestAnimationFrame = cb => frames.push(cb);
+  env.app.cache.get = key => Promise.resolve({ key, svg: '<svg/>', renderId: 'mms-cache' });
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  const cards = env.created.map(entry => entry.card);
+  for (const card of cards) env.sandbox.intersect(card, true);
+  await waitFor(() => frames.length || cards[0].calls.showSvg);
+  assert.equal(cards[0].calls.showSvg, 0);
+  frames.shift()();
+  assert.deepEqual(cards.map(c => c.calls.showSvg), [1, 0]);
+  frames.shift()();
+  assert.equal(cards[1].calls.showSvg, 1);
+  cards[0].suspend = () => { cards[0].state.phase = 'suspended'; return true; };
+  env.sandbox.intersect(cards[0], false);
+  assert.ok(await waitFor(() => cards[0].state.phase === 'suspended'));
+});
+
+test('large diagrams stay lazy when the page is idle', async t => {
+  const env = await boot({ sources: ['graph TD\n' + 'A-->B\n'.repeat(800)], lazy: true, prerender: true });
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  env.doc.hidden = false;
+  env.activity.on = true;
+  scanner.schedulePrerender();
+  await delay(20);
+  assert.equal(env.queue.pushes.length, 0);
+  env.sandbox.intersect(env.created[0].card, true);
+  assert.ok(await waitFor(() => env.queue.pushes.length === 1));
+  assert.equal(env.queue.pushes[0].background, undefined);
 });

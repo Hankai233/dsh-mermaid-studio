@@ -44,7 +44,12 @@
       if (scanner) scanner.outcomeHandler(outcome);
     }
 
-    var queue = MMS.createQueue({ renderer: renderer, stats: stats, logger: log, onOutcome: dispatch });
+    var queue = MMS.createQueue({
+      renderer: renderer, stats: stats, logger: log, onOutcome: dispatch,
+      startDelay: function () {
+        return MMS.CONFIG.RENDER_INPUT_QUIET_MS - (Date.now() - lastActivity);
+      }
+    });
     var cache = MMS.createCache({ stats: stats, config: config, logger: log });
 
     /**

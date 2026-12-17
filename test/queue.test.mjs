@@ -261,3 +261,25 @@ test('dispose() abandons queued and running work without touching the engine', a
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(outcomes, [], 'late timers/promises produce no outcomes after dispose');
 });
+
+test('a gesture between two jobs defers the next render until input settles', async () => {
+  const { MMS, stats } = await loadQueue();
+  let quiet = true;
+  const starts = [];
+  const queue = MMS.createQueue({
+    renderer: { render: async job => { starts.push(job.uid); return { svg: '<svg/>' }; } },
+    stats, cooldownMs: 0, startDelay: () => quiet ? 0 : 10
+  });
+  try {
+    queue.push({uid: 'one'});
+    queue.push({uid: 'two'});
+    quiet = false;
+    await delay(25);
+    assert.deepEqual(starts, ['one']);
+    quiet = true;
+    await delay(50);
+    assert.deepEqual(starts, ['one', 'two']);
+  } finally {
+    queue.dispose();
+  }
+});

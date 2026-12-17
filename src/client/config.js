@@ -26,7 +26,7 @@
      * change: paintFlow palette/rules, verticalSource/preferVertical,
      * normalisation, template-cache semantics. Part of every cache key.
      */
-    PIPELINE_VERSION: 1,
+    PIPELINE_VERSION: 2,
     /** Effective entry capacity is halved by the dual-theme split (§6.1). */
     CACHE_MAX_MB: 32,
     CACHE_TTL_DAYS: 30,
@@ -52,6 +52,10 @@
     PRERENDER_IDLE_TIMEOUT_MS: 2000,
     /** A fence must be unchanged this long: mid-stream text must never be prerendered. */
     PRERENDER_STABLE_MS: 600,
+    /** Avoid speculative main-thread layout of long diagrams. Visible cards keep the normal limit. */
+    PRERENDER_MAX_CHARS: 4096,
+    /** Allow short scroll reversals without destroying and cloning the same SVG. */
+    SVG_RELEASE_MS: 800,
     /** Skeleton size memo (localStorage), keyed like the cache but far cheaper. */
     LS_SIZE_PREFIX: 'mms:size:',
     SIZE_MEMO_MAX: 200,

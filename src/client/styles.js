@@ -56,6 +56,7 @@
     '.mms-stage > svg{display:block;max-width:none!important;height:auto}',
     '.mms-card[data-view="code"] .mms-vp{display:none}',
 
+    '.mms-card[data-mms-state="suspended"] .mms-skeleton{display:none}',
     /* skeleton / pending: one mask for the whole card, with a status word in it */
     '.mms-skeleton{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;background:var(--mms-bg)}',
     '.mms-skeleton::after{content:attr(data-label);font:var(--dsw-font-xxxs-11,11px/1.4 inherit);color:var(--mms-label-2)}',

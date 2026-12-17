@@ -42,6 +42,65 @@
     var disposed = false;
     var io = null;
     var uidSeq = 0;
+    var flights = new Map();
+    var mounts = new Map();
+    var mountFrame = null;
+
+    // A hit still clones, colours and lays out an SVG. Budget one per frame.
+    function scheduleMount(record, run) {
+      if (!g.requestAnimationFrame) return run();
+      mounts.set(record, run);
+      if (mountFrame === null) mountFrame = g.requestAnimationFrame(flushMount);
+    }
+
+    function flushMount() {
+      mountFrame = null;
+      if (disposed || !mounts.size) return;
+      var record = mounts.keys().next().value;
+      var run = mounts.get(record);
+      mounts.delete(record);
+      try {
+        if (record.visible && record.card.el.isConnected && record.block.isConnected) run();
+        else {
+          invalidate(record);
+          record.needsDecide = true;
+        }
+      } catch (error) {
+        app.stats.error('mount: ' + error.message);
+      } finally {
+        if (mounts.size && mountFrame === null) mountFrame = g.requestAnimationFrame(flushMount);
+      }
+    }
+
+    function invalidate(record) {
+      record.decideSeq += 1;
+      record.reading = false;
+      mounts.delete(record);
+      clearTimer(record);
+
+      if (record.job) {
+        var job = record.job;
+        record.job = null;
+        job.superseded = true;
+        if (job.flight) job.flight.detach(job);
+      }
+    }
+
+    function leaveViewport(record) {
+      if (record.job || mounts.has(record) || record.timer || record.reading) {
+        invalidate(record);
+        record.needsDecide = true;
+      }
+      // Keep the measured viewport height during quick scroll reversals.
+      if (record.card.state.phase !== 'ready' || !record.card.suspend) return;
+      record.releaseTimer = setTimeout(function () {
+        record.releaseTimer = null;
+        if (!disposed && !record.visible && record.card.suspend()) {
+          record.shownSource = null;
+          record.needsDecide = true;
+        }
+      }, MMS.CONFIG.SVG_RELEASE_MS);
+    }
     /** Last time the host mutated the conversation; used to keep prerender out of streaming. */
     var lastDomActivity = 0;
 
@@ -56,7 +115,10 @@
             // latched to true forever after the first intersection, so a theme
             // flip could not tell an on-screen card from one scrolled past
             // hours ago and re-rendered the whole conversation.
+            var wasVisible = record.visible;
             record.visible = !!entry.isIntersecting;
+            clearTimeout(record.releaseTimer);
+            if (wasVisible && !record.visible) leaveViewport(record);
             if (record.visible && (record.needsDecide || (record.card && record.card.state.phase === 'pending' && !record.job))) {
               scheduleRender(record, 'visible');
             }
@@ -154,6 +216,11 @@
       flush(record);
     }
 
+    function nearestCard(node) {
+      var el = node && (node.nodeType === 1 ? node : node.parentElement);
+      return el && el.closest && el.closest('.mms-card, [data-mms-overlay]');
+    }
+
     function nearestBlock(node) {
       if (!node) return null;
       var element = node.nodeType === 1 ? node : node.parentElement;
@@ -162,9 +229,11 @@
     }
 
     function handleMutations(record, mutations) {
-      if (mutations.length) lastDomActivity = Date.now();
+      if (disposed || record.dropped) return;
       for (var i = 0; i < mutations.length; i += 1) {
         var mutation = mutations[i];
+        if (nearestCard(mutation.target)) continue;
+        lastDomActivity = Date.now();
         if (mutation.type === 'characterData') {
           var target = nearestBlock(mutation.target.parentElement || mutation.target);
           if (target) candidate(record, target);
@@ -173,6 +242,7 @@
         var added = mutation.addedNodes;
         for (var a = 0; a < added.length; a += 1) {
           var node = added[a];
+          if (cardStates.has(node)) continue;
           if (node.nodeType === 1 && node.matches && node.matches(MMS.fence.SELECTORS.block)) candidate(record, node);
           if (node.nodeType === 1 && node.querySelectorAll) {
             var inner = node.querySelectorAll(MMS.fence.SELECTORS.block);
@@ -193,9 +263,7 @@
         for (var r = 0; r < removed.length; r += 1) {
           var gone = removed[r];
           if (gone.nodeType === 1) {
-            record.cards.forEach(function (blockRecord, block) {
-              if (block === gone || (gone.contains && gone.contains(block))) disposeRecord(blockRecord);
-            });
+            record.checkOrphans = true;
           }
           // Text-node replacement inside an existing block: the block is still
           // connected but its source changed, so re-examine it (or forget the
@@ -210,7 +278,7 @@
       // scheduled, so a streaming burst costs one trailing examination instead
       // of a synchronous full parse/hash per mutation batch *plus* that idle
       // flush. Removals with no additions still need a sweep: schedule one.
-      if (record.candidates.size === 0) scheduleFlush(record);
+      if (record.checkOrphans) scheduleFlush(record);
     }
 
     /**
@@ -265,7 +333,10 @@
         }
         next = pending.next();
       }
-      sweepOrphans(record);
+      if (record.checkOrphans) {
+        record.checkOrphans = false;
+        sweepOrphans(record);
+      }
       schedulePrerender();
       if (record.candidates.size > 0) scheduleFlush(record);
     }
@@ -318,6 +389,7 @@
         return;
       }
 
+      if (existing) invalidate(existing);
       if (fence.overLong) {
         // Reuse the card this block already owns. Creating a fresh one here
         // used to leave the old card in the DOM (and observed) on every
@@ -328,11 +400,6 @@
           overLongRecord = createRecord(record, block, fence);
           record.cards.set(block, overLongRecord);
         } else {
-          clearTimer(overLongRecord);
-          if (overLongRecord.job) {
-            overLongRecord.job.superseded = true;
-            overLongRecord.job = null;
-          }
           overLongRecord.fence = fence;
           overLongRecord.source = fence.source;
           overLongRecord.dirty = false;
@@ -342,23 +409,21 @@
       }
 
       var changed = !!existing;
-      if (existing) clearTimer(existing);
+      if (existing && existing.fence.overLong && io) io.observe(existing.card.el);
       var blockRecord = existing || createRecord(record, block, fence);
       if (!existing) record.cards.set(block, blockRecord);
 
       blockRecord.fence = fence;
       blockRecord.source = fence.source;
-      // Only sync the card's derived state here. The cache key (SHA-1 + font
-      // sampling + scope lookup) is computed once in decide(), after the
-      // streaming debounce — not on every mutation batch.
+      // Invalidate immediately, sample fonts and hash only after the stream settles.
       blockRecord.card.displaySource(fence.source);
+      if (changed) {
+        blockRecord.changedAt = Date.now();
+        blockRecord.key = '';
+      }
       blockRecord.dirty = false;
       blockRecord.needsDecide = true;
       if (changed) {
-        // Text changed under an existing card: mark the in-flight job stale and
-        // wait for the text to go quiet before rendering again.
-        if (blockRecord.job) blockRecord.job.superseded = true;
-        blockRecord.job = null;
         if (blockRecord.card.state.phase === 'ready') {
           // Already showing an older diagram: swap it without re-mounting.
           blockRecord.card.showPending();
@@ -407,9 +472,12 @@
         visible: !io,
         dirty: false,
         needsDecide: true,
+        decideSeq: 0,
+        changedAt: 0,
+        createdAt: Date.now(),
         job: null,
         timer: null,
-        quietTimer: null
+        releaseTimer: null
       };
       if (io && !fence.overLong) io.observe(card.el);
       blockStates.set(block, blockRecord);
@@ -419,13 +487,8 @@
     }
 
     function disposeRecord(blockRecord) {
-      clearTimer(blockRecord);
-      if (blockRecord.quietTimer) {
-        clearTimeout(blockRecord.quietTimer);
-        blockRecord.quietTimer = null;
-      }
-      if (blockRecord.job) blockRecord.job.superseded = true;
-      blockRecord.job = null;
+      invalidate(blockRecord);
+      clearTimeout(blockRecord.releaseTimer);
       if (blockRecord.card) {
         if (io) io.unobserve(blockRecord.card.el);
         cardStates.delete(blockRecord.card.el);
@@ -524,6 +587,7 @@
 
     function decide(blockRecord) {
       if (disposed || !blockRecord.block.isConnected) return;
+      clearTimer(blockRecord);
       var card = blockRecord.card;
       blockRecord.dirty = false;
       blockRecord.needsDecide = false;
@@ -555,36 +619,32 @@
         return;
       }
 
+      blockRecord.reading = true;
       app.cache
         .get(key)
         .then(function (record) {
           if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
           if (blockRecord.decideSeq !== decideSeq) return;
+          blockRecord.reading = false;
           if (blockRecord.job && blockRecord.job.superseded) return;
           if (record) {
-            // The SVG replaces the skeleton in this very task. Reserving the
-            // skeleton's box here forced a layout read + style write that could
-            // never be painted.
-            var ok = card.showSvg(record.svg, record.renderId, {
-              clamped: !!record.clamped,
-              cacheId: record.key
-            });
-            if (ok) {
-              blockRecord.shownSource = blockRecord.source;
-              // The cache already answered this card; an older in-flight job
-              // (if any) is now redundant.
-              if (blockRecord.job) {
-                blockRecord.job.superseded = true;
-                blockRecord.job = null;
+            scheduleMount(blockRecord, function () {
+              if (blockRecord.decideSeq !== decideSeq || !blockRecord.block.isConnected) return;
+              if (card.showSvg(record.svg, record.renderId, { clamped: !!record.clamped, cacheId: key })) {
+                invalidate(blockRecord);
+                blockRecord.shownSource = blockRecord.source;
+              } else {
+                enqueue(blockRecord, key, theme);
               }
-              return;
-            }
+            });
+            return;
           }
           enqueue(blockRecord, key, theme);
         })
         .catch(function (error) {
           if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
           if (blockRecord.decideSeq !== decideSeq) return;
+          blockRecord.reading = false;
           app.stats.error('cache get: ' + error.message);
           logEvent(app, 'error', 'cache.read.error', '读取渲染缓存失败，改为重新渲染', { key: key }, error);
           enqueue(blockRecord, key, theme);
@@ -597,29 +657,11 @@
       // this call would ask for (whether foreground or a prerender under way).
       if (current && !current.superseded && !current.dropped) {
         if (current.key === key) return;
-        current.superseded = true;
+        invalidate(blockRecord);
       }
       if (!blockRecord.visible) {
         blockRecord.needsDecide = true;
         return;
-      }
-      // Do not begin a synchronous mermaid render while the reader is still
-      // scrolling or typing: it would land in the middle of the gesture and
-      // steal the frame. Cache hits never reach here, so an already rendered
-      // diagram still appears instantly. A trailing decide re-checks the cache
-      // and only then starts the real work.
-      var inputQuiet = MMS.CONFIG.RENDER_INPUT_QUIET_MS || 0;
-      if (inputQuiet > 0 && typeof app.activityAge === 'function') {
-        var age = app.activityAge();
-        if (age < inputQuiet) {
-          if (!blockRecord.quietTimer) {
-            blockRecord.quietTimer = setTimeout(function () {
-              blockRecord.quietTimer = null;
-              if (!disposed) decide(blockRecord);
-            }, Math.max(16, inputQuiet - age + 10));
-          }
-          return;
-        }
       }
       // Foreground work cancels queued background work: nothing the user is
       // looking at may wait behind a diagram nobody has scrolled to yet.
@@ -646,7 +688,7 @@
           }
         },
         stale: function () {
-          return job.superseded || !blockRecord.block.isConnected;
+          return job.superseded || !blockRecord.visible || !blockRecord.block.isConnected || !blockRecord.card.el.isConnected;
         }
       };
       job.record = blockRecord;
@@ -655,9 +697,50 @@
       };
       blockRecord.job = job;
       blockRecord.uid = job.uid;
-      app.stats.renderCount += 1;
-      app.stats.publish();
-      app.queue.push(job);
+      var flight = flights.get(key);
+      if (flight) {
+        flight.members.add(job);
+        job.flight = flight;
+        if (flight.ready) mountResult(flight, job);
+        return;
+      }
+      // The queue owns the transport. Cards own independent subscriptions.
+      var members = new Set([job]);
+      flight = Object.assign({}, job, {
+        members: members,
+        stale: function () {
+          for (var member of members) if (!member.stale()) return false;
+          return true;
+        },
+        onStart: function () {
+          members.forEach(function (member) { if (!member.stale()) member.onStart(); });
+        },
+        detach: function (member) {
+          members.delete(member);
+          if (members.size) return;
+          clearTimeout(flight.timer);
+          flight.superseded = true;
+          if (flights.get(key) === flight) flights.delete(key);
+          if (flight.handle) flight.handle.cancel();
+        },
+        onDrop: function () {
+          if (flights.get(key) === flight) flights.delete(key);
+          members.forEach(function (member) { member.onDrop(); });
+          members.clear();
+        }
+      });
+      job.flight = flight;
+      flights.set(key, flight);
+      // Debounce the shared miss, not each subscriber. Warm hits skip this wait.
+      function submit() {
+        if (disposed || flight.stale()) return flight.onDrop();
+        app.stats.renderCount += 1;
+        app.stats.publish();
+        flight.handle = app.queue.push(flight);
+      }
+      var remaining = io ? MMS.CONFIG.STREAM_DEBOUNCE_MS - (Date.now() - (blockRecord.changedAt || blockRecord.createdAt)) : 0;
+      if (remaining > 0) flight.timer = setTimeout(submit, remaining);
+      else submit();
     }
 
     // ── controlled offscreen prerender ─────────────────────────────────────
@@ -709,6 +792,10 @@
       // it does nothing and waits for a real quiet window after a real gesture.
       if (app.hasActivity && !app.hasActivity()) return false;
       return true;
+    }
+
+    function foregroundBusy() {
+      return flights.size || mounts.size || queueIsBusy();
     }
 
     function queueIsBusy() {
@@ -777,8 +864,12 @@
           if (blockRecord.visible || !blockRecord.block.isConnected) return;
           if (blockRecord.job || blockRecord.timer || blockRecord.dirty) return;
           if (!blockRecord.card || blockRecord.card.state.phase !== 'pending') return;
-          if (!blockRecord.source) return;
+          if (!blockRecord.source || blockRecord.source.length > MMS.CONFIG.PRERENDER_MAX_CHARS) return;
+          if (blockRecord.changedAt && Date.now() - blockRecord.changedAt < MMS.CONFIG.PRERENDER_STABLE_MS) return;
           if (blockRecord.fence && blockRecord.fence.overLong) return;
+          if (!blockRecord.key) {
+            blockRecord.key = blockRecord.card.key = keyFor(blockRecord.card.displaySource(blockRecord.source), blockRecord.block);
+          }
           if (bgAttempted.has(blockRecord.key)) return;
           if (app.negative.get(blockRecord.key)) return;
           var distance = isNearViewport(blockRecord.card.el);
@@ -806,7 +897,7 @@
         superseded: false,
         background: true,
         stale: function () {
-          return !target.block.isConnected || target.card.state.phase !== 'pending';
+          return job.superseded || target.job !== job || !target.block.isConnected || target.card.state.phase !== 'pending';
         }
       };
       target.job = job;
@@ -826,7 +917,7 @@
      */
     function schedulePrerender() {
       if (!prerenderEnabled() || bgTimer !== null || bgInflight) return;
-      if (queueIsBusy()) return;
+      if (foregroundBusy()) return;
       if (app.activityAge() < MMS.CONFIG.PRERENDER_QUIET_MS) return;
       // Input quiet is not the only quiet that matters: while the host is
       // streaming an answer the DOM mutates continuously, and a ~240ms render
@@ -834,24 +925,26 @@
       if (lastDomActivity && Date.now() - lastDomActivity < MMS.CONFIG.PRERENDER_QUIET_MS) return;
       var target = pickBackgroundTarget();
       if (!target) return;
-      var targetKey = target.key;
+      var targetKey = keyFor(target.card.displaySource(target.source), target.block);
+      target.key = target.card.key = targetKey;
+      var revision = target.decideSeq;
       bgTimer = idleBackground(function (deadline) {
         bgTimer = null;
         // A timeout-forced idle callback means the main thread is busy, not
         // idle. Starting a synchronous render there is the opposite of what
         // this gate is for; wait for a later quiet trigger.
         if (deadline && deadline.didTimeout) return;
-        if (!prerenderEnabled() || bgInflight || queueIsBusy()) return;
+        if (!prerenderEnabled() || bgInflight || foregroundBusy()) return;
         if (app.activityAge() < MMS.CONFIG.PRERENDER_QUIET_MS) return;
         if (lastDomActivity && Date.now() - lastDomActivity < MMS.CONFIG.PRERENDER_QUIET_MS) return;
-        if (target.visible || !target.block.isConnected || target.job || target.key !== targetKey) return;
+        if (revision !== target.decideSeq || target.visible || !target.block.isConnected || target.job || target.key !== targetKey) return;
         if (!target.card || target.card.state.phase !== 'pending') return;
         if (farPrerenderUsed && isNearViewport(target.card.el) === Infinity) return;
         noteAttempted(targetKey);
         app.cache
           .get(targetKey)
           .then(function (record) {
-            if (record || disposed || bgInflight || queueIsBusy()) return; // already stored: nothing to prerender
+            if (revision !== target.decideSeq || record || disposed || bgInflight || foregroundBusy()) return; // already stored: nothing to prerender
             if (!prerenderEnabled()) return;
             if (app.activityAge() < MMS.CONFIG.PRERENDER_QUIET_MS) return;
             if (lastDomActivity && Date.now() - lastDomActivity < MMS.CONFIG.PRERENDER_QUIET_MS) return;
@@ -861,9 +954,7 @@
             startBackgroundRender(target);
           })
           .catch(function () {
-            if (!disposed && !target.job && target.key === targetKey && !target.visible && target.block.isConnected && target.card && target.card.state.phase === 'pending') {
-              startBackgroundRender(target);
-            }
+            // A failed prefetch is retried through the normal visible path.
           });
       });
     }
@@ -904,7 +995,39 @@
       }
     }
 
+    function mountResult(flight, member) {
+      scheduleMount(member.record, function () {
+        try {
+          deliver(Object.assign({}, flight.ready, { job: member, uid: member.uid }));
+        } finally {
+          flight.detach(member);
+          if (!flights.size && !mounts.size) schedulePrerender();
+        }
+      });
+    }
+
     function onOutcome(outcome) {
+      var flight = outcome.job;
+      if (!flight || !flight.members) return deliver(outcome);
+      if (outcome.type === 'ready') {
+        // Keep the result joinable until the last queued mount completes.
+        flight.ready = outcome;
+        flight.members.forEach(function (member) {
+          if (member.stale()) {
+            member.onDrop();
+            flight.detach(member);
+          } else mountResult(flight, member);
+        });
+        return;
+      }
+      if (flights.get(flight.key) === flight) flights.delete(flight.key);
+      flight.members.forEach(function (member) {
+        deliver(Object.assign({}, outcome, { job: member, uid: member.uid }));
+      });
+      flight.members.clear();
+    }
+
+    function deliver(outcome) {
       if (disposed) return;
       if (outcome.type === 'breaker') {
         roots.forEach(function (record) {
@@ -972,6 +1095,17 @@
           renderId: outcome.renderId,
           scopeHash: app.scopeHash()
         });
+        if (background && !target.visible) {
+          // Validate the detached SVG. Do not mount or fit it offscreen.
+          try {
+            app.sanitizer.sanitize(outcome.svg, outcome.renderId);
+            app.cache.put(record).catch(function () {});
+            finishBackground('prerenderDone');
+          } catch (error) {
+            finishBackground('prerenderSkipped');
+          }
+          return;
+        }
         var injected = target.card.showSvg(outcome.svg, outcome.renderId, { cacheId: job ? job.key : target.key });
         if (!injected) {
           app.stats.error('injection rejected');
@@ -1006,7 +1140,10 @@
             record.height = parseFloat(svg.getAttribute && svg.getAttribute('height')) || 0;
           }
         }
-        app.cache.put(record).catch(function () {});
+        if (!job || !job.flight || !job.flight.stored) {
+          if (job && job.flight) job.flight.stored = true;
+          app.cache.put(record).catch(function () {});
+        }
         if (background) finishBackground('prerenderDone');
         else {
           clearJob();
@@ -1062,12 +1199,7 @@
       roots.forEach(function (record) {
         record.cards.forEach(function (blockRecord) {
           if (!blockRecord.block.isConnected) return;
-          // Invalidate whatever was in flight: its result belongs to the old
-          // theme and must never be injected or written under the new key.
-          if (blockRecord.job) {
-            blockRecord.job.superseded = true;
-            blockRecord.job = null;
-          }
+          invalidate(blockRecord);
           // Only what the reader can currently see is re-rendered now. Cards
           // scrolled far away keep their old figure and are brought up to date
           // when they re-enter the viewport (IO sets visible and schedules a
@@ -1087,6 +1219,10 @@
     function disposeAll() {
       disposed = true;
       clearTimeout(scopeFallbackTimer);
+      rootWatcher.disconnect();
+      if (mountFrame !== null && g.cancelAnimationFrame) g.cancelAnimationFrame(mountFrame);
+      mounts.clear();
+      flights.clear();
       cancelBackground();
       if (offQuiet) offQuiet();
       if (offActivity) offActivity();
@@ -1105,9 +1241,10 @@
     var rootWatcher = new g.MutationObserver(function (mutations) {
       for (var i = 0; i < mutations.length; i += 1) {
         var mutation = mutations[i];
+        if (nearestCard(mutation.target)) continue;
         for (var a = 0; a < mutation.addedNodes.length; a += 1) {
           var node = mutation.addedNodes[a];
-          if (node.nodeType !== 1) continue;
+          if (node.nodeType !== 1 || cardStates.has(node) || nearestCard(node)) continue;
           if (node.matches && node.matches(MMS.fence.SELECTORS.root)) observeRoot(node);
           if (node.querySelectorAll) {
             var inner = node.querySelectorAll(MMS.fence.SELECTORS.root);
@@ -1164,8 +1301,7 @@
           });
         });
         if (!hit) return false;
-        if (hit.job) hit.job.superseded = true;
-        hit.job = null;
+        invalidate(hit);
         decide(hit);
         return true;
       },

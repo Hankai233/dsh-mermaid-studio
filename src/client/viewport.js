@@ -488,6 +488,11 @@
         return { x: state.x, y: state.y, s: state.s, mode: state.mode };
       },
       apply: apply,
+      releaseContent: function () {
+        cachedSvg = null;
+        cachedContent = null;
+        lastView = null;
+      },
       pause: function () {
         paused = true;
         if (wheelFrame) {
