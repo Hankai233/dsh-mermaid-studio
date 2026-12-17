@@ -22,13 +22,14 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
 
-async function loadRegister() {
+async function loadRegister(createApp = () => ({ start() {}, dispose() {} })) {
   const pkg = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
   const source = await readFile(path.join(ROOT, 'src', 'client', 'register.js'), 'utf8');
   const registrations = [];
   const sandbox = {
     console,
-    __MMS__: { createApp: () => ({ start() {}, dispose() {} }) },
+    document: { readyState: 'complete' },
+    __MMS__: { createApp },
     __ModuleLoader__: {
       load(registration) {
         registrations.push(registration);
@@ -61,4 +62,38 @@ test('registered factory exports a Cordis plugin shape', async () => {
   });
   assert.equal(typeof exports.apply, 'function');
   assert.deepEqual([...exports.inject], []);
+});
+
+test('log settings register when DSH exposes slots only to an injected context', async () => {
+  const warnings = [];
+  const { pkg, registrations } = await loadRegister(() => ({
+    start() {},
+    dispose() {},
+    app: { exporter: {} },
+    logger: { warn: (_event, _message, _data, error) => warnings.push(error.message) }
+  }));
+  const plugin = registrations[0].factory((name) => {
+    assert.equal(name, 'react');
+    return { createElement() {} };
+  });
+  const slotNames = [];
+  const entries = [];
+  plugin.apply({
+    effect() {},
+    get slots() { throw new Error('slots service was not declared'); },
+    inject(names, callback) {
+      if (!names.includes('slots')) return;
+      callback({
+        slots: {
+          inject(name, mount) {
+            slotNames.push(name);
+            mount();
+          },
+          register(options) { entries.push({ ...options }); }
+        }
+      });
+    }
+  });
+  assert.deepEqual(slotNames, ['plugins.bundle.config'], warnings.join(', '));
+  assert.deepEqual(entries, [{ name: 'plugins.bundle.config', key: pkg.name }]);
 });

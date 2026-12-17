@@ -16,10 +16,9 @@
   // as "loaded without registering", re-execute it, and die on the duplicate.
   var ID = '@hankai233/dsh-mermaid-studio';
 
-  function registerLogSettings(ctx, require, exporter) {
-    if (!ctx || !ctx.slots) return;
+  function registerLogSettings(slots, require, exporter) {
     var slot = 'plugins.bundle.config';
-    ctx.slots.inject(slot, function () {
+    slots.inject(slot, function () {
       var React = require('react');
       var h = React.createElement;
       function LogSettings() {
@@ -37,7 +36,7 @@
           h('p', null, '下载当前窗口的 Mermaid 诊断日志，用于排查渲染问题。'),
           h('span', { role: 'status' }, feedback[0]));
       }
-      return ctx.slots.register({ name: slot, key: ID }, function (props) {
+      return slots.register({ name: slot, key: ID }, function (props) {
         return props && props.view === 'summary' ? null : h(LogSettings);
       });
     });
@@ -96,10 +95,15 @@
             instance = null;
             return;
           }
-          try {
-            registerLogSettings(ctx, require, instance.app.exporter);
-          } catch (error) {
-            instance.logger.warn('settings.logs.unavailable', '无法注册日志导出设置', null, error);
+          if (ctx && typeof ctx.inject === 'function') {
+            var started = instance;
+            ctx.inject(['slots'], function (scoped) {
+              try {
+                registerLogSettings(scoped.slots, require, started.app.exporter);
+              } catch (error) {
+                started.logger.warn('settings.logs.unavailable', '无法注册日志导出设置', null, error);
+              }
+            });
           }
         }
 
