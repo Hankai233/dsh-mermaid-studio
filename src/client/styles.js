@@ -27,8 +27,8 @@
 
 
     /* viewport */
+    '.mms-canvas{position:relative}',
     '.mms-vp{position:relative;user-select:none;-webkit-user-select:none;height:150px;overflow:hidden;cursor:grab;touch-action:pan-y;background:var(--mms-bg);contain:paint}',
-    '.mms-card[data-mms-state="error"] .mms-vp{height:200px!important;overflow:auto}',
     '.mms-vp:focus-visible{outline:2px solid var(--mms-accent);outline-offset:-2px}',
     /* Past the height ceiling the card keeps its scale and scrolls instead of growing. */
     '.mms-vp[data-clipped="1"]{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}',
@@ -54,37 +54,27 @@
     '.mms-vp[data-dragging="1"] .mms-stage,.mms-vp[data-zoomed="1"] .mms-stage{will-change:transform}',
     '.mms-stage{position:absolute;top:0;left:0;transform-origin:0 0;display:inline-block;contain:layout style paint;backface-visibility:hidden}',
     '.mms-stage > svg{display:block;max-width:none!important;height:auto}',
-    '.mms-card[data-view="code"] .mms-vp{display:none}',
+    '.mms-card[data-view="code"] .mms-canvas{display:none}',
 
-    '.mms-card[data-mms-state="suspended"] .mms-skeleton{display:none}',
-    /* skeleton / pending: one mask for the whole card, with a status word in it */
-    '.mms-skeleton{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;background:var(--mms-bg)}',
-    '.mms-skeleton::after{content:attr(data-label);font:var(--dsw-font-xxxs-11,11px/1.4 inherit);color:var(--mms-label-2)}',
-    '.mms-card[data-mms-state="ready"] .mms-skeleton,.mms-card[data-mms-state="error"] .mms-skeleton{display:none}',
-    '.mms-skeleton span{display:block;height:9px;border-radius:5px;background:var(--mms-bg-2);animation:mms-pulse 1.4s ease-in-out infinite}',
-    '.mms-skeleton span:nth-child(1){width:min(320px,70%)}',
-    '.mms-skeleton span:nth-child(2){width:min(240px,55%);animation-delay:.15s}',
-    '.mms-skeleton span:nth-child(3){width:min(160px,40%);animation-delay:.3s}',
-    '@keyframes mms-pulse{0%,100%{opacity:.45}50%{opacity:1}}',
-    '.mms-skeleton[data-sized="1"]{padding:0;overflow:hidden}',
-    '.mms-skeleton[data-sized="1"] span{display:none}',
-    /* A remembered box hides the three bars, so it gets its own activity: a slow
-       sweep across the reserved area. Without it a card waiting its turn is an
-       empty rectangle and reads as broken, not as busy. */
-    // The sweep is a compositor-only transform on a pseudo-element. Animating
-    // background-position repainted the whole reserved box on every frame for
-    // every queued card; translateX stays on the compositor and can be
-    // throttled/skipped for off-screen cards.
-    '.mms-skeleton[data-sized="1"]::before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,transparent 0%,var(--mms-bg-2) 50%,transparent 100%);transform:translateX(-100%);animation:mms-sweep 1.6s linear infinite;will-change:transform}',
-    '.mms-skeleton[data-sized="1"]::after{position:relative;z-index:1}',
-    '@keyframes mms-sweep{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}',
+    '.mms-skeleton{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:var(--dsw-alias-bg-base,#fff)}',
+    '.mms-card[data-mms-state="pending"] .mms-skeleton{display:flex}',
+    '.mms-render-label{font:var(--dsw-font-xxxs-11,11px/1.4 inherit);color:var(--mms-label-2)}',
+    '.mms-render-logo{width:44px;height:44px;color:var(--mms-accent);opacity:.65}',
+    '.mms-skeleton[data-rendering="1"] .mms-render-logo{animation:mms-logo-pulse 1.4s ease-in-out infinite}',
+    '@keyframes mms-logo-pulse{0%,100%{opacity:.55;transform:scale(.94)}50%{opacity:1;transform:scale(1.06)}}',
 
     /* error */
-    '.mms-error{position:absolute;inset:0;display:none;flex-direction:column;gap:8px;padding:12px;overflow:auto;background:var(--mms-bg)}',
+    '.mms-card[data-mms-state="error"] .mms-vp{height:200px!important;visibility:hidden}',
+    '.mms-error{position:absolute;inset:0;display:none;flex-direction:column;gap:6px;padding:12px 14px 24px;overflow:auto;background:var(--mms-bg)}',
     '.mms-card[data-mms-state="error"] .mms-error{display:flex}',
     '.mms-error-head{font:var(--dsw-font-xxs-strong-12,600 12px/1.4 inherit);color:var(--dsw-alias-state-error-primary,#e5484d)}',
-    '.mms-error-detail{margin:0;font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11px;line-height:1.55;white-space:pre-wrap;word-break:break-word;color:var(--mms-label-2);max-height:40%;overflow:auto}',
-    '.mms-error-actions{display:flex;gap:6px}',
+    '.mms-error-hint{margin:0;font-size:12px;color:var(--mms-label)}',
+    '.mms-error-detail{min-height:0;margin:0;font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11px;line-height:1.55;white-space:pre-wrap;word-break:break-word;color:var(--mms-label-2);overflow:auto}',
+    '.mms-error-actions{display:flex;flex-wrap:wrap;gap:6px}',
+    '.mms-error-actions [hidden]{display:none}',
+    '.mms-log-export{border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.28));background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,inherit);font-size:12px;padding:4px 10px}',
+    '.mms-log-settings{--mms-accent:var(--dsw-alias-state-business-primary,#4d93f8);color:var(--dsw-alias-label-primary,inherit);padding:12px 0}',
+    '.mms-log-settings p,.mms-log-settings [role="status"]{margin:6px 0 0;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}',
 
     /* status line */
     '.mms-status{position:absolute;left:8px;bottom:6px;font:var(--dsw-font-xxxs-11,11px/1.4 inherit);color:var(--mms-label-2);pointer-events:none;opacity:0;transition:opacity .15s}',
@@ -110,9 +100,8 @@
     '.mms-card[data-view="code"] + .md-code-block{display:block}',
     '.mms-card[data-view="code"]{border-color:transparent;background:transparent}',
     '.mms-card[data-view="code"] .mms-float{position:static;margin:0 0 2px;opacity:1;transform:none;pointer-events:auto;justify-content:flex-end;border:0;background:transparent;box-shadow:none;padding:0 2px}',
-    '.mms-card[data-view="code"] .mms-error{display:none}',
 
-    '@media (prefers-reduced-motion:reduce){.mms-skeleton span{animation:none}.mms-skeleton[data-sized="1"]{animation:none}.mms-skeleton[data-sized="1"]::before{animation:none}[data-mms-overlay]{backdrop-filter:none}}'
+    '@media (prefers-reduced-motion:reduce){.mms-skeleton[data-rendering="1"] .mms-render-logo{animation:none}[data-mms-overlay]{backdrop-filter:none}}'
   ].join('\n');
 
   function mountStyles() {

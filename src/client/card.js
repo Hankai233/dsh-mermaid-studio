@@ -6,7 +6,7 @@
  *
  *   <div class="mms-card" data-mms-state data-view data-mms-key>
  *     <div class="mms-float" role="toolbar">…</div>
- *     <div class="mms-vp"><div class="mms-stage">…svg…</div>…skeleton/error…</div>
+ *     <div class="mms-canvas"><div class="mms-vp">…stage/skeleton…</div>…error…</div>
  *     <div class="mms-status" aria-live="polite"></div>
  *   </div>
  *   <div class="md-code-block">…</div>
@@ -40,6 +40,29 @@
 
 
   var ICON_NS = 'http://www.w3.org/2000/svg';
+
+  function loadingLogo() {
+    var logo = g.document.createElementNS(ICON_NS, 'svg');
+    logo.setAttribute('class', 'mms-render-logo');
+    logo.setAttribute('viewBox', '0 0 64 64');
+    logo.setAttribute('aria-hidden', 'true');
+    logo.setAttribute('stroke-width', '3.5');
+    // Match icon.svg's three lifelines, message, and dashed return.
+    var shapes = [
+      'M11 9h10v10H11z M27 9h10v10H27z M43 9h10v10H43z M42 23.5 51 29 42 34.5Z',
+      'M16 19V55 M32 19V55 M48 19V55 M16 29H43',
+      'M48 43H34'
+    ];
+    for (var i = 0; i < shapes.length; i += 1) {
+      var shape = g.document.createElementNS(ICON_NS, 'path');
+      shape.setAttribute('d', shapes[i]);
+      shape.setAttribute('fill', i === 0 ? 'currentColor' : 'none');
+      if (i > 0) shape.setAttribute('stroke', 'currentColor');
+      if (i === 2) shape.setAttribute('stroke-dasharray', '5 4');
+      logo.appendChild(shape);
+    }
+    return logo;
+  }
 
   /**
    * Line icon on a 16x16 grid. Shared by every button in the floating row so the
@@ -442,23 +465,32 @@
     root.setAttribute('role', 'group');
     root.setAttribute('aria-label', 'Mermaid 图');
 
+    var canvas = el('div', 'mms-canvas');
     var viewport = el('div', 'mms-vp');
     viewport.tabIndex = 0;
     viewport.setAttribute('role', 'application');
     viewport.setAttribute('aria-label', '图表画布：Ctrl 滚轮缩放，拖拽平移，双击适应');
     var stage = el('div', 'mms-stage');
     var skeleton = el('div', 'mms-skeleton');
-    // The mask carries the wording; CSS renders it through ::after so the state
-    // changing never costs a DOM node.
-    skeleton.setAttribute('data-label', '排队中');
-    skeleton.appendChild(el('span'));
-    skeleton.appendChild(el('span'));
-    skeleton.appendChild(el('span'));
+    skeleton.setAttribute('role', 'status');
+    var renderLabel = el('span', 'mms-render-label', '排队中');
+    skeleton.appendChild(loadingLogo());
+    skeleton.appendChild(renderLabel);
 
     var errorBox = el('div', 'mms-error');
     var errorHead = el('div', 'mms-error-head', '渲染失败');
+    errorHead.setAttribute('role', 'alert');
     var errorDetail = el('pre', 'mms-error-detail');
     var errorActions = el('div', 'mms-error-actions');
+    var exportLogsButton = textButton('导出日志', '导出日志', function () {
+      try {
+        app.exporter.exportLogs();
+        flash('已发起日志下载');
+      } catch (error) {
+        flash('日志导出失败，请重试');
+      }
+    });
+    exportLogsButton.classList.add('mms-log-export');
     var retryButton = textButton('重试', '重新渲染', function () {
       app.retry(card);
     });
@@ -467,15 +499,18 @@
       app.retry(card);
     });
     resetButton.hidden = true;
+    errorActions.appendChild(exportLogsButton);
     errorActions.appendChild(retryButton);
     errorActions.appendChild(resetButton);
     errorBox.appendChild(errorHead);
-    errorBox.appendChild(errorDetail);
+    errorBox.appendChild(el('p', 'mms-error-hint', '可导出诊断日志，帮助排查渲染问题。'));
     errorBox.appendChild(errorActions);
+    errorBox.appendChild(errorDetail);
 
     viewport.appendChild(stage);
     viewport.appendChild(skeleton);
-    viewport.appendChild(errorBox);
+    canvas.appendChild(viewport);
+    canvas.appendChild(errorBox);
 
     // Keep controls outside the canvas so the first node remains visible.
     var floatBar = el('div', 'mms-float');
@@ -611,7 +646,7 @@
     status.setAttribute('aria-live', 'polite');
 
     root.appendChild(floatBar);
-    root.appendChild(viewport);
+    root.appendChild(canvas);
     root.appendChild(status);
 
     var inViewer = false;
@@ -831,8 +866,11 @@
     }
 
     function showOverLong() {
-      state.retryable = false;
-      showError('源码过长，已跳过渲染', false, '超过 ' + MMS.CONFIG.MAX_SOURCE_CHARS + ' 字符的围栏不进入渲染队列');
+      var message = '源码过长，已跳过渲染';
+      if (!state.error || state.error.message !== message) {
+        logEvent(app, 'warn', 'render.source-too-long', message, { maxChars: MMS.CONFIG.MAX_SOURCE_CHARS });
+      }
+      showError(message, false, '超过 ' + MMS.CONFIG.MAX_SOURCE_CHARS + ' 字符的围栏不进入渲染队列');
     }
 
     function doExportSvg() {
@@ -898,12 +936,14 @@
       showError: showError,
       showOverLong: showOverLong,
       showPending: function () {
-        skeleton.setAttribute('data-label', '排队中');
+        skeleton.removeAttribute('data-rendering');
+        renderLabel.textContent = '排队中';
         setPhase('pending');
       },
       /** This card's own job just left the queue and started rendering. */
       showRendering: function () {
-        skeleton.setAttribute('data-label', '渲染中');
+        skeleton.setAttribute('data-rendering', '1');
+        renderLabel.textContent = '渲染中';
         setPhase('pending');
       },
       flash: flash,

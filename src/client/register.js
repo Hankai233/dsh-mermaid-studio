@@ -16,6 +16,33 @@
   // as "loaded without registering", re-execute it, and die on the duplicate.
   var ID = '@hankai233/dsh-mermaid-studio';
 
+  function registerLogSettings(ctx, require, exporter) {
+    if (!ctx || !ctx.slots) return;
+    var slot = 'plugins.bundle.config';
+    ctx.slots.inject(slot, function () {
+      var React = require('react');
+      var h = React.createElement;
+      function LogSettings() {
+        var feedback = React.useState('');
+        function exportLogs() {
+          try {
+            exporter.exportLogs();
+            feedback[1]('已发起日志下载');
+          } catch (error) {
+            feedback[1]('日志导出失败，请重试');
+          }
+        }
+        return h('section', { className: 'mms-log-settings' },
+          h('button', { className: 'mms-btn mms-log-export', type: 'button', onClick: exportLogs }, '导出日志'),
+          h('p', null, '下载当前窗口的 Mermaid 诊断日志，用于排查渲染问题。'),
+          h('span', { role: 'status' }, feedback[0]));
+      }
+      return ctx.slots.register({ name: slot, key: ID }, function (props) {
+        return props && props.view === 'summary' ? null : h(LogSettings);
+      });
+    });
+  }
+
   function boot() {
     if (!g.__ModuleLoader__ || typeof g.__ModuleLoader__.load !== 'function') {
       if (MMS && typeof MMS.createLogger === 'function') {
@@ -67,6 +94,12 @@
             if (log) log.error('lifecycle.start.error', '插件启动失败', null, error);
             else console.error('[mms] start failed:', error);
             instance = null;
+            return;
+          }
+          try {
+            registerLogSettings(ctx, require, instance.app.exporter);
+          } catch (error) {
+            instance.logger.warn('settings.logs.unavailable', '无法注册日志导出设置', null, error);
           }
         }
 

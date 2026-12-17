@@ -1,4 +1,4 @@
-/* ── export.js — SVG export out of an already-sanitized diagram ─────────────
+/* ── export.js — downloads for sanitized SVGs and plugin diagnostics ────────
  *
  * SVG only, by decision: the PNG/JPG path needed a second htmlLabels:false
  * render plus a canvas encode of up to 27.8 Mpx, and that second render + encode
@@ -88,17 +88,21 @@
 
   function download(blob, name) {
     var url = URL.createObjectURL(blob);
-    var anchor = g.document.createElement('a');
-    anchor.href = url;
-    anchor.download = name;
-    anchor.rel = 'noopener';
-    anchor.style.display = 'none';
-    g.document.body.appendChild(anchor);
-    anchor.click();
-    setTimeout(function () {
-      URL.revokeObjectURL(url);
-      if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
-    }, 4000);
+    var anchor;
+    try {
+      anchor = g.document.createElement('a');
+      anchor.href = url;
+      anchor.download = name;
+      anchor.rel = 'noopener';
+      anchor.style.display = 'none';
+      g.document.body.appendChild(anchor);
+      anchor.click();
+    } finally {
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+        if (anchor && anchor.parentNode) anchor.parentNode.removeChild(anchor);
+      }, 4000);
+    }
   }
 
   function createExporter(options) {
@@ -131,8 +135,33 @@
       }
     }
 
+    function exportLogs() {
+      var exportedAt = new Date().toISOString();
+      var name = 'mermaid-studio-logs-' + exportedAt.replace(/[:.]/g, '-') + '.json';
+      try {
+        var entries = log.entries().map(function (entry) {
+          // Mermaid parser errors can embed source in the message, cause and
+          // stack. Keep the error type and the plugin's own event metadata.
+          if (entry.error) entry.error = { name: entry.error.name };
+          return entry;
+        });
+        var text = JSON.stringify({
+          plugin: log.name,
+          mermaidVersion: g.__MMS_MERMAID_VERSION__ || 'unknown',
+          exportedAt: exportedAt,
+          entries: entries
+        }, null, 2);
+        download(new Blob([text], { type: 'application/json;charset=utf-8' }), name);
+      } catch (error) {
+        log.error('logs.export.error', '导出诊断日志失败', null, error);
+        throw error;
+      }
+      return name;
+    }
+
     return {
       exportVector: exportVector,
+      exportLogs: exportLogs,
       serializeSvg: serializeSvg,
       filename: filename
     };

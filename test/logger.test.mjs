@@ -324,6 +324,44 @@ test('SVG export logs start/success and records failures without incrementing ex
   assert.deepEqual(plain(events), ['export.start', 'export.ready', 'export.start', 'export.error']);
 });
 
+test('diagnostic download keeps render metadata and removes raw parser details from the file', async () => {
+  let download;
+  const body = { appendChild() {} };
+  const { MMS, sandbox } = await load(['logger.js', 'export.js'], {
+    Blob,
+    document: {
+      body,
+      createElement: () => ({ style: {}, click() { download.name = this.download; } })
+    },
+    URL: {
+      createObjectURL(blob) {
+        download = { blob };
+        return 'blob:logs';
+      },
+      revokeObjectURL() {}
+    },
+    setTimeout: (fn) => fn()
+  });
+  const log = MMS.createLogger(null, { console: null });
+  const error = new TypeError('syntax near SECRET_DIAGRAM_TEXT', { cause: new Error('PRIVATE_LABEL') });
+  log.error('render.error', 'Mermaid 渲染失败', { key: 'abc123', chars: 28 }, error);
+  const name = MMS.createExporter({ logger: log }).exportLogs();
+  assert.equal(download.name, name);
+  assert.match(name, /^mermaid-studio-logs-.*\.json$/);
+  assert.equal(download.blob.type, 'application/json;charset=utf-8');
+  const text = await download.blob.text();
+  const [entry] = JSON.parse(text).entries;
+  assert.equal(entry.event, 'render.error');
+  assert.deepEqual(entry.data, { key: 'abc123', chars: 28 });
+  assert.deepEqual(entry.error, { name: 'TypeError' });
+  assert.doesNotMatch(text, /SECRET_DIAGRAM_TEXT|PRIVATE_LABEL/);
+  assert.equal(log.entries()[0].error.message, error.message);
+
+  sandbox.URL.createObjectURL = () => { throw new Error('download unavailable'); };
+  assert.throws(() => MMS.createExporter({ logger: log }).exportLogs(), /download unavailable/);
+  assert.equal(log.entries().at(-1).event, 'logs.export.error');
+});
+
 test('the Host half logs through ctx.logger(name) and reports injection failures', async () => {
   const calls = [];
   const names = [];
