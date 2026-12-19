@@ -91,3 +91,26 @@ test('fullscreen keeps the floating zoom and exit controls over the canvas', asy
   assert.equal(revealed.get('transform'), 'none');
   assert.equal(revealed.get('pointer-events'), 'auto');
 });
+
+test('fullscreen controls wrap within the shell and reserve space in a narrow window', async () => {
+  const css = await loadCss();
+  const bar = declarations(css, '[data-mms-overlay] .mms-float');
+  assert.equal(bar.get('box-sizing'), 'border-box');
+  assert.equal(bar.get('max-width'), 'calc(100% - 32px)');
+  assert.equal(bar.get('flex-wrap'), 'wrap');
+
+  const compactStart = css.indexOf('@media (max-width:480px)');
+  assert.ok(compactStart >= 0);
+  const compact = declarations(css.slice(compactStart), '[data-mms-overlay] .mms-float');
+  assert.equal(compact.get('position'), 'static');
+  assert.equal(compact.get('flex'), 'none');
+  assert.equal(compact.get('opacity'), '1');
+  assert.equal(compact.get('pointer-events'), 'auto');
+});
+
+test('inline clipped diagrams let ordinary scroll chain into the conversation', async () => {
+  const clipped = declarations(await loadCss(), '.mms-vp[data-clipped="1"]');
+  assert.equal(clipped.get('overflow-y'), 'auto');
+  assert.equal(clipped.get('overscroll-behavior'), undefined);
+  assert.equal(clipped.get('overscroll-behavior-y'), undefined);
+});

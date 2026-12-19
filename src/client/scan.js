@@ -1160,7 +1160,7 @@
           return;
         }
         clearJob();
-        target.card.showError('渲染超时（15 秒）', true, '可以重试；若连续超时请点「重置渲染器」');
+        target.card.showError('渲染超时（15 秒）', true, '可以重试；若连续超时请点「重置渲染器」', 'retry');
         return;
       }
 

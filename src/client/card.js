@@ -490,20 +490,25 @@
         flash('日志导出失败，请重试');
       }
     });
-    exportLogsButton.classList.add('mms-log-export');
+    var errorSourceButton = textButton('查看源码', '查看源码', function () {
+      setView('code');
+      viewButton.focus();
+    });
     var retryButton = textButton('重试', '重新渲染', function () {
+      viewButton.focus();
       app.retry(card);
     });
     var resetButton = textButton('重置渲染器', '重建 mermaid 实例并继续渲染', function () {
+      viewButton.focus();
       app.resetRenderer();
       app.retry(card);
     });
     resetButton.hidden = true;
-    errorActions.appendChild(exportLogsButton);
+    errorActions.appendChild(errorSourceButton);
     errorActions.appendChild(retryButton);
     errorActions.appendChild(resetButton);
+    errorActions.appendChild(exportLogsButton);
     errorBox.appendChild(errorHead);
-    errorBox.appendChild(el('p', 'mms-error-hint', '可导出诊断日志，帮助排查渲染问题。'));
     errorBox.appendChild(errorActions);
     errorBox.appendChild(errorDetail);
 
@@ -692,6 +697,12 @@
     function setPhase(phase) {
       state.phase = phase;
       root.setAttribute('data-mms-state', phase);
+      var unavailable = phase !== 'ready';
+      zoomInButton.disabled = unavailable;
+      zoomOutButton.disabled = unavailable;
+      resetZoomButton.disabled = unavailable;
+      exportButton.disabled = unavailable;
+      fullscreenButton.disabled = unavailable;
     }
 
     function setSkeletonSize(width, height) {
@@ -828,7 +839,7 @@
       }
     }
 
-    function showError(message, retryable, detail) {
+    function showError(message, retryable, detail, primaryAction) {
       if (state.vertical && !disposed) {
         var failedSize = state.originalSize;
         writeLayoutHint(card.source, {
@@ -858,6 +869,10 @@
       errorDetail.textContent = detail || '';
       retryButton.hidden = !state.retryable;
       resetButton.hidden = !app.isBreakerOpen();
+      var primaryButton = state.retryable && primaryAction === 'retry' ? retryButton : errorSourceButton;
+      if (errorActions.firstElementChild !== primaryButton) {
+        errorActions.insertBefore(primaryButton, errorActions.firstElementChild);
+      }
       setPhase('error');
       clearSkeletonSize();
       if (stats) stats.error(message);
@@ -1029,6 +1044,7 @@
 
     // View preference is restored before the first paint so a remembered
     // "source" view never flashes a diagram.
+    setPhase(state.phase);
     setView(state.view);
     stats.cardBuilt += 1;
     // Property (not attribute) so the QA panel / harness can reach the card
