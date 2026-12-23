@@ -37,22 +37,31 @@
           }
         }
 
-        function button(label, action) {
-          return h('button', { className: 'mms-btn', type: 'button', onClick: action, disabled: busy }, label);
+        function button(label, action, kind) {
+          return h('button', { className: 'mms-btn mms-pref-action' + (kind ? ' mms-pref-' + kind : ''),
+            type: 'button', onClick: action, disabled: busy }, label);
         }
 
         function field(key, label, options) {
           var source = app.preferences.sources[key];
-          var entries = options || [[true, '开启'], [false, '关闭']];
-          return h('label', { className: 'mms-pref-row' },
-            h('span', null, label), h('select', {
-              value: String(app.config[key]), disabled: source === '宿主' || busy,
+          var value = app.config[key];
+          var description = source === '宿主' ? '由宿主控制' : source === '本窗口' ? '仅本窗口有效' : '';
+          var disabled = source === '宿主' || busy;
+          var control = options ? h('select', {
+              'aria-label': label, value: String(value), disabled: disabled,
+              title: description || '来源：' + source,
               onChange: function (event) {
-                var selected = entries.find(function (pair) { return String(pair[0]) === event.target.value; });
+                var selected = options.find(function (pair) { return String(pair[0]) === event.target.value; });
                 if (selected) update(key, selected[0]);
               }
-            }, entries.map(function (entry) { return h('option', { key: String(entry[0]), value: String(entry[0]) }, entry[1]); })),
-            h('small', null, source === '宿主' ? '由宿主控制' : source));
+            }, options.map(function (entry) { return h('option', { key: String(entry[0]), value: String(entry[0]) }, entry[1]); }))
+            : h('button', { type: 'button', className: 'mms-pref-switch', role: 'switch', 'aria-label': label,
+              'aria-checked': !!value, disabled: disabled, title: description || '来源：' + source,
+              onClick: function () { update(key, !value); }
+            }, h('span', { 'aria-hidden': 'true' }));
+          return h('label', { className: 'mms-pref-row' },
+            h('span', { className: 'mms-pref-label' }, label, description && h('small', null, description)),
+            h('span', { className: 'mms-pref-control' }, control));
         }
 
         function save(key, value) {
@@ -67,7 +76,8 @@
         }
 
         function group(title, options) {
-          return h('fieldset', null, h('legend', null, title), ...options);
+          return h('section', { className: 'mms-pref-group', 'aria-label': title },
+            h('h3', null, title), ...options);
         }
 
         async function clearCache() {
@@ -88,33 +98,43 @@
         var heights = Array.from({ length: 51 }, function (_, n) { return [n + 40, (n + 40) + '%']; });
         var fonts = [[0, '继承']].concat(Array.from({ length: 13 }, function (_, n) { return [n + 12, (n + 12) + ' px']; }));
         return h('section', { className: 'mms-log-settings mms-preferences' },
-          group('外观', [field('theme', '图表主题', theme), field('autoColors', '自动配色'),
-            field('autoVertical', '自动纵排'), field('cardHeight', '卡片限高', heights), field('fontSize', '字号', fonts)]),
-          group('交互', [field('highlight', '节点关联高亮'),
-            field('minimap', '全屏小地图', [['auto', '自动'], ['always', '总是显示'], ['off', '关闭']]),
-            field('doubleClick', '双击画布', [['toggle', '适应与原大切换'], ['off', '关闭']]),
-            field('repair', '语法纠错', [['off', '关闭'], ['suggest', '提供建议'], ['auto', '自动尝试']])]),
+          h('h2', { className: 'mms-pref-heading' }, '图表设置'),
+          h('div', { className: 'mms-pref-grid' },
+            group('外观', [field('theme', '图表主题', theme), field('autoColors', '自动配色'),
+              field('autoVertical', '自动纵排'), field('cardHeight', '卡片限高', heights), field('fontSize', '字号', fonts)]),
+            group('交互', [field('highlight', '节点关联高亮'),
+              field('minimap', '全屏小地图', [['auto', '自动'], ['always', '总是显示'], ['off', '关闭']]),
+              field('doubleClick', '双击画布', [['toggle', '适应与原大切换'], ['off', '关闭']]),
+              field('repair', '语法纠错', [['off', '关闭'], ['suggest', '提供建议'], ['auto', '自动尝试']])])),
           app.config.pngEnabled && group('导出', [
-            field('downloadFormat', '默认下载格式', [['svg', 'SVG'], ['png', 'PNG']]),
-            field('pngScale', 'PNG 倍率', [[1, '1×'], [2, '2×'], [3, '3×']]),
-            field('pngBackground', 'PNG 背景', [['diagram', '跟随图表'], ['transparent', '透明'], ['white', '白色']])]),
-          h('details', null, h('summary', null, '性能与缓存'),
-            field('performance', '性能策略', [['conservative', '保守'], ['balanced', '均衡'], ['active', '积极']]),
-            field('prerender', '后台预渲染'), field('cacheEnabled', '启用缓存'),
-            field('cacheMB', '磁盘额度', [16, 32, 64, 128].map(function (n) { return [n, n + ' MiB']; })),
-            button('查看缓存占用', async function () { setUsage(await app.cache.usage()); }),
-            button('清理缓存', function () { setConfirm({ key: 'clear' }); }),
-            usage && h('p', null, '内存 ' + usage.entries + ' 项 · ' + bytes(usage.memory) + '，磁盘估算 ' + bytes(usage.disk))),
-          confirm && h('div', { className: 'mms-pref-confirm', role: 'group', 'aria-label': '确认缓存操作' },
-            h('p', null, confirm.key === 'cacheMB' ? '降低额度可能淘汰较旧的 Mermaid 缓存。' :
-              '操作将清理 Mermaid 的内存和磁盘缓存。已显示图表仍可阅读。'),
-            button('确认', function () { if (confirm.key === 'clear') clearCache(); else save(confirm.key, confirm.value); }),
-            button('取消', function () { setConfirm(''); })),
-          group('诊断', [h('button', { className: 'mms-btn mms-log-export', type: 'button', onClick: exportLogs }, '导出日志'),
-            button('恢复偏好默认值', function () {
-              setFeedback(app.preferences.reset() ? '已恢复本地默认值' : '仅本次窗口有效');
-            })]),
-          h('span', { role: 'status' }, feedback));
+            h('div', { className: 'mms-pref-grid mms-pref-grid-rows' },
+              field('downloadFormat', '默认下载格式', [['svg', 'SVG'], ['png', 'PNG']]),
+              field('pngScale', 'PNG 倍率', [[1, '1×'], [2, '2×'], [3, '3×']]),
+              field('pngBackground', 'PNG 背景', [['diagram', '跟随图表'], ['transparent', '透明'], ['white', '白色']]))]),
+          h('details', { className: 'mms-pref-group mms-pref-advanced' }, h('summary', null, '性能与缓存'),
+            h('div', { className: 'mms-pref-grid mms-pref-grid-rows' },
+              field('performance', '性能策略', [['conservative', '保守'], ['balanced', '均衡'], ['active', '积极']]),
+              field('prerender', '后台预渲染'), field('cacheEnabled', '启用缓存'),
+              field('cacheMB', '磁盘额度', [16, 32, 64, 128].map(function (n) { return [n, n + ' MiB']; }))),
+            h('div', { className: 'mms-pref-actions' },
+              button('查看缓存占用', async function () { setUsage(await app.cache.usage()); }),
+              button('清理缓存', function () { setConfirm({ key: 'clear' }); }),
+              usage && h('span', { className: 'mms-pref-usage', role: 'status' },
+                '内存 ' + usage.entries + ' 项 · ' + bytes(usage.memory) + '，磁盘估算 ' + bytes(usage.disk))),
+            confirm && h('div', { className: 'mms-pref-confirm', role: 'group', 'aria-label': '确认缓存操作' },
+              h('p', null, confirm.key === 'cacheMB' ? '降低额度可能淘汰较旧的 Mermaid 缓存。' :
+                '操作将清理 Mermaid 的内存和磁盘缓存。已显示图表仍可阅读。'),
+              h('div', { className: 'mms-pref-actions' },
+                button('取消', function () { setConfirm(''); }),
+                button('确认', function () { if (confirm.key === 'clear') clearCache(); else save(confirm.key, confirm.value); }, 'primary')))),
+          h('section', { className: 'mms-pref-footer', 'aria-label': '诊断与重置' },
+            h('h3', null, '诊断与重置'),
+            h('div', { className: 'mms-pref-actions' },
+              h('button', { className: 'mms-btn mms-pref-action mms-log-export', type: 'button', onClick: exportLogs }, '导出日志'),
+              button('恢复偏好默认值', function () {
+                setFeedback(app.preferences.reset() ? '已恢复本地默认值' : '仅本次窗口有效');
+              }))),
+          h('div', { className: 'mms-pref-feedback', role: 'status' }, feedback));
       }
       return slots.register({ name: slot, key: ID }, function (props) {
         return props && props.view === 'summary' ? null : h(Settings);
