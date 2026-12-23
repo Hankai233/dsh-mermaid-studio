@@ -37,13 +37,14 @@
   function createDirectory(getCards) {
     var active = null;
 
-    function open(owner) {
+    function open(owner, options) {
       if (active) active.close(true);
-      var root = owner.el.closest(MMS.fence.SELECTORS.root);
+      var mount = options && options.mount;
+      var root = mount ? options.root : owner.el.closest(MMS.fence.SELECTORS.root);
       if (!root || !root.isConnected) { owner.flash('当前页面无法确定对话图表范围'); return; }
       var token = scopeToken(root);
       var prior = doc.activeElement;
-      var panel = node('aside', 'mms-directory');
+      var panel = node('aside', 'mms-directory' + (mount ? ' mms-directory-docked' : ''));
       panel.setAttribute('role', 'region');
       panel.setAttribute('aria-label', '当前页面图表');
       panel.setAttribute('data-mms-directory', '');
@@ -69,10 +70,11 @@
       var next = btn('下一页', function () { page += 1; redraw(); });
       var number = node('span');
       navigation.append(previous, number, next);
-      head.append(title, btn('关闭', function () { close(true); }));
+      head.append(title);
+      if (!mount) head.append(btn('关闭', function () { close(true); }));
       panel.append(head, search, filter, errorLabel,
         btn('定位当前可见图', focusVisible), detail, rows, navigation);
-      doc.body.append(panel);
+      (mount || doc.body).append(panel);
 
       function valid() {
         return root.isConnected && scopeToken(root) === token;
@@ -88,6 +90,7 @@
 
       function visible(cards) {
         var view = root.getBoundingClientRect();
+        if (!view.height && root.parentElement) view = root.parentElement.getBoundingClientRect();
         var height = 0;
         var result = null;
         cards.forEach(function (entry) {
@@ -150,6 +153,7 @@
             (!filter.value || entry.type === filter.value) && MMS.diagram.normalize(entry.title).includes(query);
         });
         var focused = rows.contains(doc.activeElement) ? doc.activeElement.__mmsDirectoryCard : null;
+        var focusedEdit = focused && doc.activeElement.classList.contains('mms-directory-edit');
         var pages = Math.max(1, Math.ceil(matches.length / PAGE));
         page = Math.max(0, Math.min(page, pages - 1));
         rows.replaceChildren();
@@ -162,8 +166,21 @@
           button.__mmsDirectoryCard = card;
           if (card === selected) button.setAttribute('aria-current', 'true');
           row.append(button);
+          if (mount) {
+            var edit = btn('', function () {
+              if (valid() && card.el.isConnected && card.el.closest(MMS.fence.SELECTORS.root) === root) {
+                options.onEdit(card);
+              } else schedule();
+            });
+            edit.classList.add('mms-btn-icon', 'mms-directory-edit');
+            edit.title = '编辑副本';
+            edit.setAttribute('aria-label', '编辑副本：' + entry.title);
+            edit.append(MMS.icons.build(MMS.icons.paths.edit));
+            edit.__mmsDirectoryCard = card;
+            row.append(edit);
+          }
           rows.append(row);
-          if (card === focused) button.focus({ preventScroll: true });
+          if (card === focused) (focusedEdit && edit ? edit : button).focus({ preventScroll: true });
         });
         if (!matches.length) rows.append(node('li', '', '没有匹配的图表'));
         navigation.hidden = pages === 1;
@@ -209,7 +226,7 @@
       filter.addEventListener('change', resetFilter);
       errors.addEventListener('change', resetFilter);
       root.addEventListener('scroll', schedule, { capture: true, passive: true, signal: events.signal });
-      doc.addEventListener('keydown', function (event) {
+      if (!mount) doc.addEventListener('keydown', function (event) {
         if (event.defaultPrevented || event.isComposing || event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
@@ -226,7 +243,7 @@
       });
       active = { close: close };
       redraw();
-      search.focus();
+      if (!mount) search.focus();
     }
 
     return { open: open, close: function () { if (active) active.close(false); } };

@@ -51,6 +51,7 @@ const CHUNKS = [
   'reading.js',
   'editor.js',
   'directory.js',
+  'sidebar.js',
   'viewer.js',
   'card.js',
   'diag.js',

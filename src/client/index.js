@@ -359,9 +359,14 @@
         if (directory) directory.close();
         if (viewer) viewer.open(card);
       },
-      openDirectory: function (card) { if (directory) directory.open(card); },
+      mountedCards: function (root) { return scanner ? scanner.mountedCards(root) : []; },
+      openDirectory: function (card) {
+        if (app.openSidebar && app.openSidebar(card, false)) return;
+        directory.open(card);
+      },
       openEditor: function (card, source) {
         if (viewer) viewer.close();
+        if (app.openSidebar && app.openSidebar(card, true, source)) return;
         if (directory) directory.close();
         editor.open(card, source);
       },
@@ -520,7 +525,7 @@
       openEditor: app.openEditor
     });
     editor = MMS.createEditor(app);
-    directory = MMS.createDirectory(function (root) { return scanner ? scanner.mountedCards(root) : []; });
+    directory = MMS.createDirectory(app.mountedCards);
     preferences.subscribe(function (changed) {
       if (!changed.length || disposed) return;
       if (changed.includes('pngScale') || changed.includes('pngBackground')) exporter.setImageDefaults();

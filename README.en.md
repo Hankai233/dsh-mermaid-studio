@@ -25,7 +25,7 @@ English | [中文](README.md)
 - **Export and copy**: download the filtered SVG or copy the current Mermaid source from either view. You can select and copy the source manually if clipboard access fails.
 - **Logging**: rendering, injection and SVG export report `debug` / `warn` / `error` through Cordis's `ctx.logger('dsh-mermaid-studio')`; successful renders and exports are debug, while failures, timeouts and breaker events are warn/error. The last 200 structured records stay in memory and are available from `__mmsDebug.logs()`; diagram source and SVG text are never logged.
 - **Reading large flowcharts**: search for nodes with Ctrl/⌘+F in fullscreen and press Enter to cycle through matches. Select a node to highlight its immediate neighbors, or pan with the minimap.
-- **Directory and editor**: filter and jump to mounted diagrams in the current chat view. Edit an in-memory copy, preview it, copy it or download it as `.mmd`. Syntax errors can show a line number, with a previewable suggestion for eligible labels.
+- **Directory and editor**: open the diagram list from the DSH right sidebar to filter and jump to mounted diagrams in the current chat. Select a diagram’s pencil icon to edit and preview a copy in the sidebar, then copy it or download it as `.mmd`. Syntax errors can show a line number, with a previewable suggestion for eligible labels.
 - **Preferences**: use the plugin details to change the theme, card height, font size, reading controls and cache. The theme follows DSH by default.
 
 ### Color and layout controls in fullscreen

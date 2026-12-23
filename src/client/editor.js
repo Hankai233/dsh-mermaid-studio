@@ -7,19 +7,22 @@
   function createEditor(app) {
     var active = null;
 
-    function open(card, startText) {
+    function open(card, startText, dock) {
       if (active) { active.focus(); return; }
       var original = card.readShareSource().text;
       var base = startText === undefined ? original : startText;
       var overlay = node('div', 'mms-editor');
       overlay.dataset.diagramTheme = app.config.theme === 'follow' ? '' : app.config.theme;
       overlay.setAttribute('data-mms-overlay', '');
-      overlay.setAttribute('role', 'dialog');
-      overlay.setAttribute('aria-modal', 'true');
+      overlay.setAttribute('role', dock ? 'region' : 'dialog');
+      if (dock) {
+        overlay.classList.add('mms-editor-docked');
+        overlay.setAttribute('data-mms-docked', '');
+      } else overlay.setAttribute('aria-modal', 'true');
       overlay.setAttribute('aria-label', '编辑 Mermaid 副本');
       var previous = doc.activeElement;
       var previousOverflow = doc.body.style.overflow;
-      doc.body.style.overflow = 'hidden';
+      if (!dock) doc.body.style.overflow = 'hidden';
       var shell = node('div', 'mms-editor-shell');
       var header = node('header', 'mms-editor-header');
       var body = node('div', 'mms-editor-body');
@@ -48,6 +51,7 @@
       var events = new AbortController();
       var revision = 0, lastGood = -1, timer, ticket, composing = false, slow = 0;
       var closed = false, confirm = null;
+      var afterClose = null;
       var viewport = MMS.createViewport({ viewport: preview, stage: stage, alwaysZoom: true });
       var share = MMS.createShare({
         exporter: app.exporter, logger: app.logger, root: shell, status: shareStatus,
@@ -83,7 +87,8 @@
       tab('edit');
       tabs.append(editTab, previewTab);
       header.append(node('strong', '', '编辑 Mermaid 副本'),
-        node('span', '', '本地副本，原消息保持不变。关闭窗口会清除内存稿。'), button('关闭', requestClose));
+        node('span', '', dock ? '修改仅保留在此标签页。' : '本地副本，原消息保持不变。关闭窗口会清除内存稿。'),
+        button(dock ? '返回图表' : '关闭', requestClose));
       tools.append(liveLabel, button('立即预览', function () { render(true); }),
         button('适应', function () { viewport.fitPage(); }),
         button('恢复初始稿', function () {
@@ -101,7 +106,7 @@
       body.append(input, separator, preview);
       shell.append(header, sourceStatus, tools, tabs, status, body, shareStatus);
       overlay.append(shell);
-      doc.body.append(overlay);
+      (dock ? dock.mount : doc.body).append(overlay);
 
       function download() {
         try {
@@ -173,7 +178,7 @@
         });
       }
 
-      function close() {
+      function close(restoreFocus) {
         closed = true;
         active = null;
         events.abort();
@@ -183,19 +188,24 @@
         share.dispose();
         viewport.dispose();
         overlay.remove();
-        doc.body.style.overflow = previousOverflow;
+        if (!dock) doc.body.style.overflow = previousOverflow;
+        else dock.onClose();
+        if (restoreFocus === false) return;
+        if (afterClose) { afterClose(); return; }
         if (previous && previous.isConnected) previous.focus();
-        else if (card.el.isConnected) card.el.querySelector('.mms-float button')?.focus();
+        else if (!dock && card.el.isConnected) card.el.querySelector('.mms-float button')?.focus();
       }
 
       function continueEditing() {
         confirm.remove();
         confirm = null;
+        afterClose = null;
         shell.inert = false;
         input.focus();
       }
 
-      function requestClose() {
+      function requestClose(next) {
+        afterClose = typeof next === 'function' ? next : null;
         if (input.value === base) { close(); return; }
         if (confirm) return;
         confirm = node('section', 'mms-editor-confirm');
@@ -243,10 +253,10 @@
       on(input, 'compositionend', function () { composing = false; changed(); });
       on(input, 'input', changed);
       on(live, 'change', function () { if (!live.checked) cancel(); queueLive(); });
-      on(doc, 'focusin', function (event) {
+      if (!dock) on(doc, 'focusin', function (event) {
         if (!overlay.contains(event.target)) (confirm ? confirm.querySelector('button') : input).focus();
       }, { capture: true });
-      on(doc, 'keydown', function (event) {
+      on(dock ? overlay : doc, 'keydown', function (event) {
         if (event.isComposing || composing) return;
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -258,7 +268,7 @@
           event.preventDefault();
           event.stopPropagation();
           render(true);
-        } else if (event.key === 'Tab') {
+        } else if (event.key === 'Tab' && (!dock || confirm)) {
           var focusables = Array.from((confirm || shell).querySelectorAll('button,input,textarea,select,[tabindex="0"]'))
             .filter(function (element) { return !element.disabled && element.getClientRects().length; });
           var first = focusables[0];
@@ -279,7 +289,8 @@
           changed();
         }
       });
-      active = { focus: function () { (confirm ? confirm.querySelector('button') : input).focus(); }, close: close };
+      active = { focus: function () { (confirm ? confirm.querySelector('button') : input).focus(); },
+        close: close, requestClose: requestClose };
       var svg = startText === undefined && !card.readShareSource().fragment && card.getSvg();
       if (svg) {
         var initial = app.sanitizer.clone(svg);
@@ -294,7 +305,8 @@
     }
 
     return { open: open, isOpen: function () { return !!active; },
-      dispose: function () { if (active) active.close(); } };
+      requestClose: function (next) { if (active) active.requestClose(next); },
+      dispose: function () { if (active) active.close(false); } };
   }
 
   function node(tag, name, text) {

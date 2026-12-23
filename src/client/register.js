@@ -204,6 +204,14 @@
                 started.logger.warn('settings.logs.unavailable', '无法注册日志导出设置', null, error);
               }
             });
+            ctx.inject(['slots', 'sidebarRightTabs', 'sidebarRight'], function (scoped) {
+              if (!scoped.sidebarRightTabs || !scoped.sidebarRight) return;
+              try {
+                MMS.registerSidebar(scoped, require, started.app, ID);
+              } catch (error) {
+                started.logger.warn('sidebar.unavailable', '无法注册 Mermaid 图表侧栏', null, error);
+              }
+            });
           }
         }
 
