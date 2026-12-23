@@ -25,7 +25,15 @@ English | [中文](README.md)
 - **Export and copy**: download the filtered SVG or copy the current Mermaid source from either view. You can select and copy the source manually if clipboard access fails.
 - **Logging**: rendering, injection and SVG export report `debug` / `warn` / `error` through Cordis's `ctx.logger('dsh-mermaid-studio')`; successful renders and exports are debug, while failures, timeouts and breaker events are warn/error. The last 200 structured records stay in memory and are available from `__mmsDebug.logs()`; diagram source and SVG text are never logged.
 - **Reading large flowcharts**: search for nodes with Ctrl/⌘+F in fullscreen and press Enter to cycle through matches. Select a node to highlight its immediate neighbors, or pan with the minimap.
-- **Directory and editor**: open the diagram list from the DSH right sidebar to filter and jump to mounted diagrams in the current chat. Select a diagram’s pencil icon to edit and preview a copy in the sidebar, then copy it or download it as `.mmd`. Syntax errors can show a line number, with a previewable suggestion for eligible labels.
+- **Directory and editor**: find diagrams in the current chat and edit and preview a local copy in the DSH right sidebar. Syntax errors can show a line number, with a previewable suggestion for eligible labels.
+
+### Find and edit diagrams in the right sidebar
+
+1. Open a DSH conversation, expand the right sidebar, and select **本对话图表** on the start page. You can also open the directory from a diagram’s export menu.
+2. Filter mounted diagrams by title, type, or error status. Select a title to jump to its message or the pencil icon to edit a copy in the same sidebar.
+3. Switch between editing and preview, then copy the draft, download it as `.mmd`, or export the current preview. The original message stays intact. Save the draft before closing the sidebar tab.
+
+On hosts without the sidebar extension, use the diagram menu to open the standalone directory and editor.
 - **Preferences**: use the plugin details to change the theme, card height, font size, reading controls and cache. The theme follows DSH by default.
 
 ### Color and layout controls in fullscreen
