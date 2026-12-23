@@ -208,7 +208,11 @@ async function load() {
     vm.runInContext(source, context, { filename: name });
   }
   const MMS = sandbox.__MMS__;
-  MMS.icons = { build: () => doc.createElement('svg'), paths: {} };
+  MMS.icons = { build(kind) {
+    const svg = doc.createElement('svg');
+    svg.setAttribute('data-icon', kind);
+    return svg;
+  }, paths: { layoutVertical: 'vertical', layoutHorizontal: 'horizontal', palette: 'palette' } };
   const controllers = [];
   MMS.createViewport = function (options) {
     const controller = {
@@ -308,15 +312,17 @@ test('fullscreen toolbar has the same controls and invokes the card actions', as
   assert.ok(overlay);
   assert.equal(env.doc.body.style.overflow, 'hidden');
   const bar = overlay.querySelector('.mms-float');
-  assert.equal(bar.children[0].className, 'mms-btn mms-layout');
-  assert.equal(bar.children[1].className, 'mms-btn mms-colors');
+  assert.equal(bar.children[0].className, 'mms-btn mms-btn-icon mms-layout');
+  assert.equal(bar.children[1].className, 'mms-btn mms-btn-icon mms-colors');
   const layout = overlay.querySelector('.mms-layout');
   const colors = overlay.querySelector('.mms-colors');
   assert.equal(layout.hidden, false);
   assert.equal(layout.disabled, false);
-  assert.equal(layout.textContent, '切换纵排');
+  assert.equal(layout.textContent, '');
+  assert.equal(layout.firstElementChild.getAttribute('data-icon'), 'vertical');
   assert.equal(colors.hidden, false);
-  assert.equal(colors.textContent, '自动配色 ✓');
+  assert.equal(colors.textContent, '');
+  assert.equal(colors.firstElementChild.getAttribute('data-icon'), 'palette');
   assert.equal(colors.getAttribute('aria-pressed'), 'true');
   assert.equal(colors.title, '关闭自动配色，恢复原图颜色');
 
@@ -356,11 +362,11 @@ test('fullscreen follows card layout, colour and visibility changes', async () =
 
   card.setSvg('vertical');
   card.controls.layout.disabled = false;
-  card.controls.layout.label = '恢复横排';
+  card.controls.layout.vertical = true;
   card.controls.layout.title = '恢复横排';
   card.emit('ready');
   assert.equal(layout.disabled, false);
-  assert.equal(layout.textContent, '恢复横排');
+  assert.equal(layout.firstElementChild.getAttribute('data-icon'), 'horizontal');
   assert.equal(stage.firstElementChild.getAttribute('data-version'), 'vertical');
   assert.equal(controller.fitCalls, 1);
   env.flushFrames();
@@ -371,7 +377,7 @@ test('fullscreen follows card layout, colour and visibility changes', async () =
   card.controls.colors.label = '自动配色';
   card.controls.colors.title = '按节点含义和流程结构配色，保留手写样式';
   card.emit('colors');
-  assert.equal(colors.textContent, '自动配色');
+  assert.equal(colors.textContent, '');
   assert.equal(colors.getAttribute('aria-pressed'), 'false');
   assert.equal(colors.title, '按节点含义和流程结构配色，保留手写样式');
   assert.equal(stage.firstElementChild.getAttribute('data-version'), 'vertical-original');
@@ -460,7 +466,7 @@ test('colour refresh still updates the displayed SVG while a replacement is pend
   card.controls.colors.label = '自动配色';
   card.emit('colors');
   assert.equal(card.getSvg(), null);
-  assert.equal(colors.textContent, '自动配色');
+  assert.equal(colors.textContent, '');
   assert.equal(colors.getAttribute('aria-pressed'), 'false');
   assert.equal(stage.firstElementChild.getAttribute('data-version'), 'old-unpainted');
   assert.equal(controller.fitCalls, 1);

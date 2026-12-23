@@ -93,6 +93,16 @@
   var ICONS = {
     zoomIn: ['M8 3.2v9.6', 'M3.2 8h9.6'],
     zoomOut: ['M3.2 8h9.6'],
+    search: ['M11.4 7a4.4 4.4 0 1 1-8.8 0 4.4 4.4 0 0 1 8.8 0Z', 'M10.2 10.2 13.5 13.5'],
+    palette: [
+      'M8 2a6 6 0 1 0 0 12h1a1.4 1.4 0 0 0 1-2.4 1 1 0 0 1 .7-1.7h1A2.3 2.3 0 0 0 14 7.6C14 4.5 11.4 2 8 2Z',
+      'M5 7h.01M7 4.7h.01M10 4.8h.01M11.8 7h.01'
+    ],
+    layoutVertical: ['M5 1.8h6v3H5z M5 11.2h6v3H5z', 'M8 5.2v5.1m-2-2 2 2 2-2'],
+    layoutHorizontal: ['M1.8 5h3v6h-3z M11.2 5h3v6h-3z', 'M5.2 8h5.1m-2-2 2 2-2 2'],
+    minimap: ['M2 3h12v10H2z', 'M4.4 5.4h3.4v5.2H4.4z M10 5.5h1.6m-1.6 2.5h1.6m-1.6 2.5h1.6'],
+    previous: ['M10 3.8 5.8 8l4.2 4.2'],
+    next: ['M6 3.8 10.2 8 6 12.2'],
     // circular arrow with the arrowhead on the gap: reads as "back to the start"
     reset: ['M5.24 4.71A4.3 4.3 0 1 0 10.76 4.71', 'M11.11 6.68L10.76 4.71 12.76 4.71'],
     source: ['M6 4.2L2.4 8l3.6 3.8', 'M10 4.2L13.6 8l-3.6 3.8'],
@@ -531,14 +541,14 @@
       }
     }
 
-    var layoutButton = textButton('切换纵排', '切换纵排', function () {
+    var layoutButton = iconButton(icon(ICONS.layoutVertical), '切换纵排', function () {
       toggleLayout();
     });
     layoutButton.classList.add('mms-layout');
     layoutButton.hidden = true;
     floatBar.appendChild(layoutButton);
     var undoColors = null;
-    var colorButton = textButton('自动配色', '切换本图的自动配色', function () {
+    var colorButton = iconButton(icon(ICONS.palette), '切换本图的自动配色', function () {
       toggleColors();
     });
     colorButton.classList.add('mms-colors');
@@ -579,8 +589,7 @@
         catch (err) { state.colorsOn = false; state.colorsBroken = true; flash('已保留原图配色'); }
       }
       colorButton.setAttribute('aria-pressed', String(state.colorsOn));
-      colorButton.textContent = state.colorsOn ? '自动配色 ✓' : '自动配色';
-      colorButton.title = state.colorsOn ? '关闭自动配色，恢复原图颜色' : '按节点含义和流程结构配色，保留手写样式';
+      colorButton.title = state.colorsOn ? '关闭自动配色，恢复原图颜色' : '开启自动配色';
       colorButton.setAttribute('aria-label', colorButton.title);
     }
     function switchLayout(vertical, manual) {
@@ -819,8 +828,12 @@
         bindRelations(result.svg);
         layoutButton.disabled = false;
         layoutButton.hidden = !state.canRotate;
-        layoutButton.textContent = state.vertical ? (state.manualLayout ? '恢复横排' : '自动纵排 · 恢复横排') : '切换纵排';
-        layoutButton.title = layoutButton.textContent;
+        var layoutIcon = state.vertical ? 'layoutHorizontal' : 'layoutVertical';
+        if (layoutButton.dataset.icon !== layoutIcon) {
+          layoutButton.replaceChildren(icon(ICONS[layoutIcon]));
+          layoutButton.dataset.icon = layoutIcon;
+        }
+        layoutButton.title = state.vertical ? (state.manualLayout ? '恢复横排' : '自动纵排 · 恢复横排') : '切换纵排';
         layoutButton.setAttribute('aria-label', layoutButton.title);
         root.setAttribute('aria-label', (meta && meta.title) || 'Mermaid 图');
         root.dataset.diagramTheme = config.theme === 'follow' ? '' : config.theme;
@@ -1089,13 +1102,12 @@
           colors: {
             hidden: !!colorButton.hidden,
             pressed: state.colorsOn,
-            label: colorButton.textContent,
             title: colorButton.title
           },
           layout: {
             hidden: !!layoutButton.hidden,
             disabled: !!layoutButton.disabled,
-            label: layoutButton.textContent,
+            vertical: state.vertical,
             title: layoutButton.title
           }
         };

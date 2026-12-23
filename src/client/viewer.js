@@ -128,21 +128,6 @@
       return button;
     }
 
-    function textControl(className, label, title, action) {
-      var button = g.document.createElement('button');
-      button.type = 'button';
-      button.className = 'mms-btn ' + className;
-      button.textContent = label;
-      button.title = title;
-      button.setAttribute('aria-label', title);
-      button.addEventListener('click', function (event) {
-        event.preventDefault();
-        event.stopPropagation();
-        action(event);
-      });
-      return button;
-    }
-
     // In fullscreen the canvas below the titlebar is the diagram, so "hover over
     // the diagram" would mean "always visible". Instead the row wakes on pointer
     // movement and fades after a moment of stillness, which keeps the canvas clear
@@ -187,12 +172,15 @@
       bar.className = 'mms-float';
       bar.setAttribute('role', 'toolbar');
       bar.setAttribute('aria-label', '全屏图表工具');
-      var layoutButton = textControl('mms-layout', '切换纵排', '切换纵排', function () {
+      var layoutButton = control('layoutVertical', '切换纵排', function () {
         if (card.toggleLayout) card.toggleLayout();
       });
-      var colorButton = textControl('mms-colors', '自动配色', '切换本图的自动配色', function () {
+      var colorButton = control('palette', '切换本图的自动配色', function () {
         if (card.toggleColors) card.toggleColors();
       });
+      layoutButton.className += ' mms-layout';
+      colorButton.className += ' mms-colors';
+      var verticalIcon = false;
       layoutButton.hidden = true;
       colorButton.hidden = true;
       bar.appendChild(layoutButton);
@@ -228,12 +216,15 @@
         var colors = controls.colors;
         layoutButton.hidden = !!layout.hidden;
         layoutButton.disabled = !!layout.disabled;
-        layoutButton.textContent = layout.label;
+        if (MMS.icons && verticalIcon !== !!layout.vertical) {
+          verticalIcon = !!layout.vertical;
+          layoutButton.replaceChild(MMS.icons.build(MMS.icons.paths[verticalIcon ? 'layoutHorizontal' : 'layoutVertical']),
+            layoutButton.firstElementChild);
+        }
         layoutButton.title = layout.title;
         layoutButton.setAttribute('aria-label', layout.title);
         colorButton.hidden = !!colors.hidden;
         colorButton.setAttribute('aria-pressed', String(!!colors.pressed));
-        colorButton.textContent = colors.label;
         colorButton.title = colors.title;
         colorButton.setAttribute('aria-label', colors.title);
       }

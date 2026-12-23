@@ -11,10 +11,12 @@
     return node;
   }
 
-  function button(label, action) {
-    var node = element('button', 'mms-btn', label);
+  function button(kind, label, action) {
+    var node = element('button', 'mms-btn mms-btn-icon');
     node.type = 'button';
+    node.title = label;
     node.setAttribute('aria-label', label);
+    node.append(MMS.icons.build(MMS.icons.paths[kind]));
     node.addEventListener('click', action);
     return node;
   }
@@ -38,7 +40,7 @@
     surface.tabIndex = 0;
     surface.setAttribute('role', 'group');
     surface.setAttribute('aria-label', '小地图，方向键移动，Home 适应全图');
-    var toggle = button('小地图', function () {
+    var toggle = button('minimap', '小地图', function () {
       wrapper.dataset.expanded = String(wrapper.dataset.expanded !== 'true');
       toggle.setAttribute('aria-expanded', wrapper.dataset.expanded);
       if (wrapper.dataset.expanded === 'true') surface.focus();
@@ -156,7 +158,8 @@
     var bar = options.bar;
     var shell = options.shell;
     var controller = options.controller;
-    var trigger = button('查找节点', open);
+    var trigger = button('search', '查找节点', open);
+    trigger.title = '查找节点（Ctrl/⌘+F）';
     trigger.setAttribute('aria-expanded', 'false');
     var panel = element('div', 'mms-search');
     panel.setAttribute('role', 'search');
@@ -165,11 +168,11 @@
     input.type = 'search';
     input.placeholder = '节点名称';
     input.setAttribute('aria-label', '节点名称');
-    var previous = button('上一项', function () { step(-1); });
-    var next = button('下一项', function () { step(1); });
+    var previous = button('previous', '上一项', function () { step(-1); });
+    var next = button('next', '下一项', function () { step(1); });
     var count = element('span');
     count.setAttribute('role', 'status');
-    panel.append(input, previous, next, count, button('关闭', function () { close(true); }));
+    panel.append(input, previous, next, count, button('close', '关闭', function () { close(true); }));
     panel.hidden = trigger.hidden = true;
     bar.insertBefore(trigger, options.before);
     shell.append(panel);

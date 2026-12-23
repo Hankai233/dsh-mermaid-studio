@@ -30,10 +30,10 @@ English | [中文](README.md)
 
 ### Color and layout controls in fullscreen
 
-The text buttons on the left of the fullscreen toolbar share one state with the card:
+The fullscreen toolbar shares layout and color state with the card. Hover over an icon for its action name.
 
-- **Vertical / horizontal layout**: A simple LR flowchart in horizontal layout shows `切换纵排`. Clicking it lays the diagram out top to bottom, fits the new layout to the fullscreen canvas, and changes the button to `恢复横排`. Clicking again returns to the original direction. A flowchart already switched to vertical automatically shows `自动纵排 · 恢复横排`.
-- **Automatic colors**: When enabled, the button reads `自动配色 ✓`. Clicking it turns off semantic coloring and restores mermaid's original colors; clicking again enables them. Toggling colors keeps the current zoom level. Non-flowcharts do not show this button.
+- **Vertical / horizontal layout**: The linked nodes show the target direction. For simple LR flowcharts, select the icon to switch to a vertical layout, then select it again to restore the horizontal layout.
+- **Automatic colors**: The palette is highlighted while automatic colors are enabled. Select it to restore Mermaid's original colors, or select it again to turn automatic colors back on. The zoom level is preserved.
 
 Changes made in fullscreen also apply to the card. After you exit fullscreen, the card keeps the same direction and color setting, and reopening fullscreen shows that same state. Diagrams that cannot rotate do not show the layout button.
 
