@@ -60,6 +60,9 @@
     var flushTimer = null;
     var inflightGets = new Map();
     var closed = false;
+    var generation = 0;
+    var clearing = null;
+    var writes = new Set();
     /**
      * Access counters live in one small reserved record (`__mms_hits__`) in the
      * same store, never in the SVG records. Bumping `lastUsed/hits` used to
@@ -91,8 +94,8 @@
      * with no counterpressure. Half the L2 cap keeps the warm scrollback
      * meaningful without competing with the store it mirrors.
      */
-    var l1BudgetBytes = Math.floor((MMS.CONFIG.CACHE_MAX_MB * 1024 * 1024) / 2);
     var l1Bytes = 0;
+    function l1BudgetBytes() { return Math.floor(capBytes() / 2); }
 
     function warnOnce(error) {
       if (warned) return;
@@ -315,10 +318,14 @@
       // One record larger than the whole budget cannot be kept without breaking
       // the bound for everything else; L2 still has it, so a later mount is a
       // slower hit, not a miss.
-      if (bytes > l1BudgetBytes) return;
+      if (bytes > l1BudgetBytes()) return;
       l1.set(key, record);
       l1Bytes += bytes;
-      while (l1.size > MMS.CONFIG.L1_MAX || l1Bytes > l1BudgetBytes) {
+      trimMemory();
+    }
+
+    function trimMemory() {
+      while (l1.size > MMS.CONFIG.L1_MAX || l1Bytes > l1BudgetBytes()) {
         l1Drop(l1.keys().next().value);
       }
     }
@@ -330,6 +337,8 @@
     }
 
     function get(key) {
+      if (clearing || closed) return Promise.resolve(null);
+      var started = generation;
       // cacheEnabled=false means no cache at all — L1 included (design §10).
       var hit = config.cacheEnabled ? l1Get(key) : null;
       if (hit && isUsable(hit)) {
@@ -351,6 +360,7 @@
         return requestAsPromise(store.get(key));
       })
         .then(function (record) {
+          if (started !== generation || !config.cacheEnabled || closed) return null;
           if (!isUsable(record)) {
             // Expired/foreign-schema/foreign-engine entry: drop it from L2 now
             // instead of leaving it to occupy the 32MB budget until the next
@@ -379,9 +389,10 @@
       return pending;
     }
 
-    function put(record) {
+    function put(record, started) {
       if (!record || !record.key) return Promise.resolve(false);
-      if (!config.cacheEnabled) return Promise.resolve(false);
+      if (started === undefined) started = generation;
+      if (clearing || closed || started !== generation || !config.cacheEnabled) return Promise.resolve(false);
       // A record freezes the geometry the engine measured at write time. If a
       // webfont is still settling, that geometry is measured against a fallback
       // and the record would keep the wrong one for CACHE_TTL_DAYS — with no way
@@ -399,7 +410,7 @@
         return fonts.ready.then(function () {
           if (closed || !config.cacheEnabled) return false;
           if (!fontsSettled(g.document)) return false;
-          return put(record);
+          return put(record, started);
         }, function () {
           return false;
         });
@@ -409,7 +420,7 @@
       // Load the total *before* the write, so the base this record is added to
       // cannot already contain it. After the first write this is a resolved
       // promise and touches no IndexedDB.
-      return ensureTotal()
+      var write = ensureTotal()
         .then(function () {
           return writeRecord(record);
         })
@@ -418,11 +429,11 @@
           warnOnce(error);
           // Only an actual quota failure justifies throwing away half the
           // healthy cache; a transient/unknown write error must not.
-          if (!isQuotaError(error)) return false;
+          if (!isQuotaError(error) || started !== generation || closed) return false;
           // Quota: drop the oldest batch and retry exactly once.
           return evict(0.5)
             .then(function (evicted) {
-              if (!evicted) return false;
+              if (!evicted || started !== generation || closed) return false;
               return writeRecord(record).then(accountWrite);
             })
             .catch(function (second) {
@@ -430,6 +441,9 @@
               return false;
             });
         });
+      writes.add(write);
+      write.then(function () { writes.delete(write); }, function () { writes.delete(write); });
+      return write;
     }
 
     function isQuotaError(error) {
@@ -441,7 +455,7 @@
     }
 
     function capBytes() {
-      return MMS.CONFIG.CACHE_MAX_MB * 1024 * 1024;
+      return (config.cacheMB || MMS.CONFIG.CACHE_MAX_MB) * 1024 * 1024;
     }
 
     function sumBytes(list) {
@@ -650,17 +664,23 @@
     }
 
     function clear() {
+      if (clearing) return clearing;
+      generation += 1;
       l1Clear();
+      inflightGets.clear();
       cancelHitFlush();
       hitMeta.clear();
       if (!g.indexedDB) {
         totalBytes = 0;
         return Promise.resolve(false);
       }
-      return tx('readwrite', function (store) {
-        store.clear();
-        return true;
-      })
+      clearing = Promise.allSettled(Array.from(writes))
+        .then(function () {
+          return tx('readwrite', function (store) {
+            store.clear();
+            return true;
+          });
+        })
         .then(function (cleared) {
           if (cleared) totalBytes = 0;
           return cleared;
@@ -668,7 +688,8 @@
         .catch(function (error) {
           warnOnce(error);
           return false;
-        });
+        }).finally(function () { clearing = null; });
+      return clearing;
     }
 
     /** Uninstall path: remove the database itself, not just its records. */
@@ -677,6 +698,7 @@
       cancelHitFlush();
       hitMeta.clear();
       closed = true;
+      generation += 1;
       inflightGets.clear();
       if (!g.indexedDB) {
         totalBytes = 0;
@@ -803,8 +825,18 @@
       l1Bytes: function () {
         return l1Bytes;
       },
-      l1BudgetBytes: function () {
-        return l1BudgetBytes;
+      l1BudgetBytes: l1BudgetBytes,
+      generation: function () { return generation; },
+      isClearing: function () { return !!clearing; },
+      resize: function () {
+        trimMemory();
+        return enforceCapacity();
+      },
+      usage: async function () {
+        var disk = await readAll().then(function (records) {
+          return l2Available ? sumBytes(records) : null;
+        }, function () { return null; });
+        return { entries: l1.size, memory: l1Bytes, disk: disk };
       },
       isL2Available: function () {
         return l2Available;

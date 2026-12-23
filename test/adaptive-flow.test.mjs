@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const context = vm.createContext({});
-for (const name of ['viewport', 'card']) {
+for (const name of ['viewport', 'diagram', 'card']) {
   const path = new URL(`../src/client/${name}.js`, import.meta.url);
   vm.runInContext(await readFile(path, 'utf8'), context);
 }

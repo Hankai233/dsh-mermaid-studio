@@ -16,6 +16,7 @@
 
   function buildApp(ctx) {
     var config = MMS.resolveConfig();
+    var preferences = MMS.createPreferences(config);
     var log = MMS.createLogger(ctx, { name: PACKAGE_ID });
     var stats = MMS.createStats();
     stats.setConfig(config);
@@ -35,6 +36,7 @@
 
     var sanitizer = MMS.createSanitizer({ stats: stats });
     var exporter = MMS.createExporter({ stats: stats, logger: log, config: config });
+    exporter.setImageDefaults();
     var renderer = MMS.createRenderer({ stats: stats, logger: log });
     var sizes = MMS.createSizes({ stats: stats });
     var negative = new Map();
@@ -47,9 +49,15 @@
     var scopeState = { source: 'unknown', byRoot: new WeakMap(), fallback: null };
     var scanner = null;
     var viewer = null;
+    var editor = null;
+    var directory = null;
     var disposed = false;
 
     function dispatch(outcome) {
+      if (outcome.job && outcome.job.preview) {
+        outcome.job.preview(outcome);
+        return;
+      }
       if (scanner) scanner.outcomeHandler(outcome);
     }
 
@@ -146,8 +154,7 @@
     if (stats.performance) stats.performance.longTaskAvailable = !!longTasks;
 
     function theme() {
-      // Always follows the host; there is no manual override any more.
-      return MMS.theme.resolve();
+      return config.theme === 'follow' ? MMS.theme.resolve() : config.theme;
     }
 
     function mermaidVersion() {
@@ -259,8 +266,63 @@
       return hash;
     }
 
+    function preview(card, raw, manual) {
+      var prepared = MMS.repair.prepare(raw);
+      if (prepared.error) return { promise: Promise.resolve(prepared), cancel: function () {} };
+      var resolve;
+      var promise = new Promise(function (done) { resolve = done; });
+      var done = false;
+      var started = now();
+      var id = renderer.nextRenderId('preview');
+      function finish(value) {
+        if (done) return;
+        done = true;
+        resolve(value);
+      }
+      var handle = queue.push({
+        uid: id, key: id, source: prepared.source, renderId: id, theme: theme(), fontSize: config.fontSize,
+        fontFamily: fontFamily(card.getSourceBlock()), manual: !!manual,
+        priority: function (manualOnly) {
+          return !manualOnly || manual ? { manual: !!manual, distance: 0, since: Infinity } : null;
+        },
+        stale: function () { return done || disposed; },
+        onStart: function () { started = now(); },
+        onDrop: function () { finish({ error: '预览已取消，请重试' }); },
+        preview: function (outcome) {
+          if (done) return;
+          var ms = now() - started;
+          if (outcome.type === 'ready') {
+            try {
+              var target = g.document.createElement('div');
+              finish({ svg: sanitizer.inject(target, outcome.svg, outcome.renderId).svg, ms: ms });
+            }
+            catch (error) { finish({ error: '预览结果未通过图像过滤', ms: ms }); }
+          } else if (outcome.type === 'timeout') {
+            finish({ error: outcome.breaker ? '渲染已暂停，请重置渲染器' : '预览超时', ms: ms });
+          } else {
+            var syntax = outcome.error && outcome.error.syntax;
+            finish({ error: syntax ? 'Mermaid 语法错误' : '无法预览，请检查源码', ms: ms,
+              location: syntax ? MMS.repair.locate(syntax, raw) : null });
+          }
+        }
+      });
+      return { promise: promise, cancel: function () { handle.cancel(); finish({ error: '预览已取消' }); } };
+    }
+
+    function clearCache() {
+      if (scanner) scanner.cancelPrerender();
+      sanitizer.clearTemplates();
+      return cache.clear();
+    }
+
     var app = {
       config: config,
+      preferences: preferences,
+      clearCache: clearCache,
+      preview: preview,
+      isHeavyPreview: function (text) {
+        return text.length > MMS.CONFIG.PRERENDER_MAX_CHARS || MMS.classifyCost(text).tier === 'heavy';
+      },
       stats: stats,
       logger: log,
       sanitizer: sanitizer,
@@ -294,7 +356,14 @@
         return renderer.nextRenderId(base);
       },
       openViewer: function (card) {
+        if (directory) directory.close();
         if (viewer) viewer.open(card);
+      },
+      openDirectory: function (card) { if (directory) directory.open(card); },
+      openEditor: function (card, source) {
+        if (viewer) viewer.close();
+        if (directory) directory.close();
+        editor.open(card, source);
       },
       resetRenderer: function () {
         queue.reset();
@@ -312,6 +381,9 @@
       dispose: function () {
         log.debug('lifecycle.dispose', '开始卸载 dsh-mermaid-studio');
         disposed = true;
+        editor.dispose();
+        directory.close();
+        preferences.dispose();
         if (scanner) scanner.dispose();
         if (queue && typeof queue.dispose === 'function') queue.dispose();
         if (viewer) viewer.close();
@@ -442,7 +514,29 @@
 
     viewer = MMS.createViewer({
       exporter: exporter,
-      logger: log
+      logger: log,
+      config: config,
+      cloneSvg: sanitizer.clone,
+      openEditor: app.openEditor
+    });
+    editor = MMS.createEditor(app);
+    directory = MMS.createDirectory(function (root) { return scanner ? scanner.mountedCards(root) : []; });
+    preferences.subscribe(function (changed) {
+      if (!changed.length || disposed) return;
+      if (changed.includes('pngScale') || changed.includes('pngBackground')) exporter.setImageDefaults();
+      if (scanner) {
+        scanner.refreshPreferences(changed);
+        if (changed.some(function (key) { return ['theme', 'fontSize', 'autoVertical'].includes(key); })) scanner.rerenderAll();
+        if (!config.cacheEnabled || !config.prerender || config.performance === 'conservative') scanner.cancelPrerender();
+        else if (changed.includes('prerender') || changed.includes('performance')) scanner.schedulePrerender();
+      }
+      if (changed.includes('theme') && viewer.isOpen()) viewer.close();
+      if (changed.includes('cacheMB')) cache.resize();
+      if (changed.includes('cacheEnabled') && !config.cacheEnabled) clearCache();
+      if (changed.includes('cacheEnabled') && config.cacheEnabled && scanner) scanner.schedulePrerender();
+      viewer.refresh();
+      stats.setConfig(config);
+      stats.publish();
     });
 
     return {
@@ -453,7 +547,7 @@
         attachActivity();
         scanner = MMS.startScanner(app);
         unsubscribeTheme = MMS.theme.subscribe(function () {
-          if (!disposed) themeChanged();
+          if (!disposed && config.theme === 'follow') themeChanged();
         });
         cache.open().then(function () {
           if (!config.cacheEnabled) return cache.clear();

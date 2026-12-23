@@ -178,4 +178,5 @@
   }
 
   MMS.createCostObserver = createCostObserver;
+  MMS.classifyCost = classify;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

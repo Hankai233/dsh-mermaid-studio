@@ -28,11 +28,11 @@
    * this line the card keeps its scale, stops growing, and scrolls instead.
    * No window (a unit test, a hidden tab before layout) means no ceiling.
    */
-  function inlineCapHeight() {
+  function inlineCapHeight(override) {
     var win = g && (g.innerHeight || (g.document && g.document.documentElement && g.document.documentElement.clientHeight));
     if (!win || !isFinite(win) || win <= 0) return 0;
     var config = MMS.CONFIG || {};
-    var ratio = config.INLINE_MAX_VH || 0.7;
+    var ratio = override || config.INLINE_MAX_VH || 0.7;
     var floor = config.INLINE_MIN_PX || 160;
     return Math.max(floor, Math.round(win * ratio));
   }
@@ -74,6 +74,46 @@
     var lastView = null;
     var wheelFrame = 0;
     var wheelPending = null;
+    var transformFrame = 0;
+    var listeners = new Set();
+
+    function snapshot() {
+      var content = contentSize();
+      var view = viewSize();
+      return Object.freeze({ w: content.w, h: content.h, vw: view.w, vh: view.h,
+        x: state.x, y: state.y, s: state.s });
+    }
+
+    function contentRect(node) {
+      if (!node || !node.isConnected) return null;
+      var box = node.getBoundingClientRect();
+      var origin = stage.getBoundingClientRect();
+      if (!(box.width > 0 && box.height > 0)) return null;
+      return { x: (box.left - origin.left) / state.s, y: (box.top - origin.top) / state.s,
+        w: box.width / state.s, h: box.height / state.s };
+    }
+
+    function centerOn(x, y, scale, top) {
+      var view = viewSize();
+      if (!view.w || !view.h || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (scale !== undefined) state.s = scale;
+      state.x = view.w / 2 - x * state.s;
+      state.y = (view.h + (top || 0)) / 2 - y * state.s;
+      state.mode = 'custom';
+      lastView = view;
+      promoteLayer();
+      clampPan();
+      apply();
+    }
+
+    function focusRect(rect, padding, top, labelHeight) {
+      if (!rect || !rect.w || !rect.h) return;
+      var view = viewSize();
+      var limit = Math.min((view.w - padding * 2) / rect.w, (view.h - top - padding * 2) / rect.h);
+      var readable = labelHeight > 0 ? 14 / labelHeight : state.s;
+      var scale = Math.min(clampScale(Math.max(state.s, readable)), Math.max(0.01, limit));
+      centerOn(rect.x + rect.w / 2, rect.y + rect.h / 2, scale, top);
+    }
 
     function contentSize() {
       var svg = stage.firstElementChild;
@@ -118,6 +158,13 @@
     function write() {
       stage.style.transform =
         'translate3d(' + state.x.toFixed(2) + 'px,' + state.y.toFixed(2) + 'px,0) scale(' + state.s.toFixed(4) + ')';
+      if (listeners.size && !transformFrame) {
+        transformFrame = (g.requestAnimationFrame || setTimeout)(function () {
+          transformFrame = 0;
+          var value = snapshot();
+          listeners.forEach(function (listener) { listener(value); });
+        });
+      }
       if (pendingNotify) {
         pendingNotify = false;
         onScale(state.s, state.mode);
@@ -212,7 +259,7 @@
       // 90px-wide flowchart at full-card width would be 14x type. Users who want
       // it bigger zoom in.
       if (!alwaysZoom && content.w > 0 && content.h > 0) {
-        var layout = inlineLayout(view.w, content);
+        var layout = inlineLayout(view.w, content, inlineCapHeight(options.heightRatio && options.heightRatio()));
         setInlineHeight(layout);
         view.h = layout.height;
         s = layout.scale;
@@ -314,6 +361,7 @@
     }
 
     function toggled100() {
+      if (options.doubleClick && options.doubleClick() === 'off') return;
       if (Math.abs(state.s - 1) < 0.01 && state.mode === 'custom') fitPage();
       else reset100();
     }
@@ -385,14 +433,10 @@
       if (event.button !== 0) return;
       // Without this, dragging over text starts a selection and the browser
       // keeps re-resolving it every frame — visible as jank on big diagrams.
-      if (event.cancelable) event.preventDefault();
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
-      try {
-        viewport.setPointerCapture(event.pointerId);
-      } catch (error) {
-        /* capture is a nicety; dragging still works without it */
-        watchRelease(event.pointerId);
-      }
+      if (event.cancelable) event.preventDefault();
+      try { viewport.setPointerCapture(event.pointerId); }
+      catch (error) { watchRelease(event.pointerId); }
     }
 
     function onPointerMove(event) {
@@ -409,7 +453,7 @@
       }
       var dx = event.clientX - drag.x;
       var dy = event.clientY - drag.y;
-      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
       if (!drag.moved) {
         drag.moved = true;
         viewport.setAttribute('data-dragging', '1');
@@ -481,6 +525,14 @@
       zoomBy: zoomCentered,
       zoomTo: zoomTo,
       zoomAt: zoomAt,
+      snapshot: snapshot,
+      contentRect: contentRect,
+      centerOn: centerOn,
+      focusRect: focusRect,
+      subscribeTransform: function (listener) {
+        listeners.add(listener);
+        return function () { listeners.delete(listener); };
+      },
       refit: function () {
         fit(state.mode === 'custom' ? 'page' : state.mode);
       },
@@ -510,6 +562,8 @@
       },
       dispose: function () {
         disposed = true;
+        listeners.clear();
+        if (transformFrame) (g.cancelAnimationFrame || clearTimeout)(transformFrame);
         if (wheelFrame) {
           var cancelWheel = g.cancelAnimationFrame || clearTimeout;
           cancelWheel(wheelFrame);

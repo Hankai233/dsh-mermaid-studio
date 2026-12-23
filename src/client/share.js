@@ -164,10 +164,13 @@
         return entry;
       }
       var svg = options.getSvg();
-      item('下载 SVG', !!svg, downloadSvg);
+      var pngFirst = exporter.pngEnabled && exporter.defaultFormat && exporter.defaultFormat() === 'png' &&
+        !exporter.pngUnavailableReason(svg);
+      if (!pngFirst) item('下载 SVG', !!svg, downloadSvg);
       if (exporter.pngEnabled) {
         var unavailable = exporter.pngUnavailableReason(svg);
         var png = item('下载 PNG…', !unavailable, function () { openPngOptions(); });
+        if (pngFirst) item('下载 SVG', !!svg, downloadSvg);
         var copy = item('复制图片', !unavailable && canCopyImage, function () { copyImage(); });
         if (messages[unavailable]) {
           png.title = copy.title = messages[unavailable];
@@ -175,7 +178,13 @@
         }
       }
       var source = options.readSource();
-      item(source.fragment ? '复制 Mermaid 源码（当前片段）' : '复制当前源码', !!source.text, copySource);
+      item(options.sourceLabel || (source.fragment ? '复制 Mermaid 源码（当前片段）' : '复制当前源码'), !!source.text, copySource);
+      (options.actions || []).forEach(function (action) {
+        item(action.label, !action.enabled || action.enabled(), function () {
+          dismiss(true);
+          action.run();
+        });
+      });
       menu.addEventListener('keydown', function (event) {
         if (event.isComposing) return;
         if (event.key === 'Tab') {
@@ -275,7 +284,8 @@
         var highest = [3, 2, 1].find(function (value) { return MMS.exportInternals.pngDimensions(size, value); });
         detail.textContent = output ? '输出尺寸 ' + output.width + ' × ' + output.height + ' px' :
           highest ? '超出图片尺寸上限，请手动选择 ' + highest + '× 或更低倍率。' : '图表超出图片尺寸上限，请下载 SVG。';
-        warning.hidden = background.value !== 'white' || !MMS.theme.bodyIsDark();
+        var theme = options.root.closest && options.root.closest('[data-diagram-theme]')?.dataset.diagramTheme;
+        warning.hidden = background.value !== 'white' || (theme ? theme !== 'dark' : !MMS.theme.bodyIsDark());
         confirm.disabled = !output;
         reposition();
       }
@@ -317,7 +327,8 @@
     function drawBackground(preferences) {
       if (preferences.background === 'transparent') return '';
       if (preferences.background === 'white') return '#fff';
-      var value = g.getComputedStyle(options.root).getPropertyValue('--dsw-alias-bg-base').trim();
+      var style = g.getComputedStyle(options.root);
+      var value = style.getPropertyValue('--mms-diagram-bg').trim() || style.getPropertyValue('--dsw-alias-bg-base').trim();
       return value || (MMS.theme.bodyIsDark() ? '#181818' : '#fff');
     }
 
@@ -441,6 +452,7 @@
     }
 
     return {
+      copySource: copySource,
       trigger: trigger,
       imageButton: imageButton,
       dismiss: dismiss,

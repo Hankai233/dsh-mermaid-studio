@@ -264,6 +264,7 @@
           lastEndedAt = now();
           recordEngine(lastEndedAt, timedOut ? 'timeout' : 'cancelled');
           lastDurationMs = 0;
+          if (job.preview) notifyDropped(job);
         }
       };
       activeControl = control;
@@ -271,7 +272,7 @@
       var promise;
       try {
         job.startedInBackground = !!job.background;
-        if (cost) job.estimate = cost.estimateCost(source, job.key, renderer.getVersion());
+        if (cost && !job.preview) job.estimate = cost.estimateCost(source, job.key, renderer.getVersion());
         promise = renderer.render(job);
       } catch (error) {
         promise = Promise.reject(error);
@@ -339,7 +340,8 @@
             return;
           }
           if (stats) stats.note('errorCount');
-          log.error('render.error', 'Mermaid 渲染失败', meta, error);
+          log.error('render.error', 'Mermaid 渲染失败', { ...meta,
+            category: error && error.syntax ? 'syntax' : 'engine' });
           finish('error', { error: error });
         }
       );
@@ -417,7 +419,10 @@
         notifyDropped(stale);
       }
       if (!pending.length) { cancelPump(); return; }
-      var choice = select ? select(pending, at) : { job: pending[0] };
+      var choice = select ? select(pending, at) : { job: pending.find(function (job) { return job.manual && !job.preview; }) ||
+        pending.find(function (job) { return job.preview && job.manual; }) ||
+        pending.find(function (job) { return !job.preview && !job.background; }) ||
+        pending.find(function (job) { return job.preview; }) || pending[0] };
       if (!choice.job) {
         deferPump(choice.wakeAt);
         return;

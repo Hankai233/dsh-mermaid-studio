@@ -606,7 +606,7 @@
         scopeHash: app.scopeHash(),
         themeRevision: theme + '@' + fontCode,
         fontCode: fontCode,
-        renderConfig: MMS.renderConfig.configToken(theme, fontFamily),
+        renderConfig: MMS.renderConfig.configToken(theme, fontFamily, app.config.fontSize),
         source: source
       });
     }
@@ -689,6 +689,7 @@
       }
 
       blockRecord.reading = true;
+      var cacheGeneration = app.cache.generation && app.cache.generation();
       if (blockRecord.timing) blockRecord.timing.cacheStartAt = perf.now();
       app.cache
         .get(key)
@@ -702,7 +703,8 @@
             scheduleMount(blockRecord, function () {
               if (blockRecord.decideSeq !== decideSeq || !blockRecord.block.isConnected) return;
               var timing = blockRecord.timing;
-              if (card.showSvg(record.svg, record.renderId, { clamped: !!record.clamped, cacheId: key, timing: timing })) {
+              var cacheId = app.cache.generation && cacheGeneration !== app.cache.generation() ? null : key;
+              if (card.showSvg(record.svg, record.renderId, { clamped: !!record.clamped, cacheId: cacheId, timing: timing })) {
                 invalidate(blockRecord);
                 blockRecord.shownSource = blockRecord.source;
                 markMounted(blockRecord, timing);
@@ -748,6 +750,8 @@
         theme: theme,
         renderId: app.nextRenderId(blockRecord.uid),
         fontFamily: app.fontFamily(blockRecord.block),
+        fontSize: app.config.fontSize,
+        cacheGeneration: app.cache.generation && app.cache.generation(),
         manual: !!manual,
         superseded: false,
         // "排队中" until the queue hands this job the slot. With pacing between
@@ -917,7 +921,8 @@
     function prerenderEnabled() {
       if (scheduler && scheduler.paused()) return false;
       if (disposed || !MMS.CONFIG.PRERENDER) return false;
-      if (!app.config.cacheEnabled) return false;
+      if (!app.config.cacheEnabled || app.config.prerender === false || app.config.performance === 'conservative' ||
+          (app.cache.isClearing && app.cache.isClearing())) return false;
       if (doc.hidden) return false;
       if (app.isBreakerOpen()) return false;
       // No gesture yet means the page is still being read for the first time, not
@@ -979,7 +984,7 @@
       try {
         var rect = el.getBoundingClientRect();
         var viewH = g.innerHeight || (g.document && g.document.documentElement && g.document.documentElement.clientHeight) || 800;
-        var range = viewH * 1.5;
+        var range = viewH * (app.config.performance === 'active' ? 2.5 : 1.5);
         if (rect.bottom < -range || rect.top > viewH + range) return Infinity;
         return Math.abs(rect.top + rect.height / 2 - viewH / 2);
       } catch (error) {
@@ -1028,6 +1033,8 @@
         theme: app.theme(),
         renderId: app.nextRenderId(target.uid),
         fontFamily: app.fontFamily(target.block),
+        fontSize: app.config.fontSize,
+        cacheGeneration: app.cache.generation && app.cache.generation(),
         superseded: false,
         background: true,
         stale: function () {
@@ -1227,6 +1234,7 @@
       }
 
       if (outcome.type === 'ready') {
+        var cacheGeneration = job && (job.flight || job).cacheGeneration;
         var record = app.cache.makeRecord({
           key: job ? job.key : target.key,
           source: job ? job.source : target.card.displaySource(target.source),
@@ -1242,7 +1250,7 @@
           // Validate the detached SVG. Do not mount or fit it offscreen.
           try {
             app.sanitizer.sanitize(outcome.svg, outcome.renderId);
-            app.cache.put(record).catch(function () {});
+            app.cache.put(record, cacheGeneration).catch(function () {});
             finishBackground('prerenderDone');
           } catch (error) {
             finishBackground('prerenderSkipped');
@@ -1250,7 +1258,11 @@
           return;
         }
         var timing = target.timing;
-        var injected = target.card.showSvg(outcome.svg, outcome.renderId, { cacheId: job ? job.key : target.key, timing: timing });
+        var cacheCurrent = app.config.cacheEnabled && (!app.cache.generation ||
+          (cacheGeneration === app.cache.generation() && !app.cache.isClearing()));
+        var injected = target.card.showSvg(outcome.svg, outcome.renderId, {
+          cacheId: cacheCurrent ? (job ? job.key : target.key) : null, timing: timing
+        });
         if (!injected) {
           finishTiming(target, 'failed');
           app.stats.error('injection rejected');
@@ -1288,7 +1300,7 @@
         }
         if (!job || !job.flight || !job.flight.stored) {
           if (job && job.flight) job.flight.stored = true;
-          app.cache.put(record).catch(function () {});
+          app.cache.put(record, cacheGeneration).catch(function () {});
         }
         if (background) finishBackground('prerenderDone');
         else {
@@ -1312,7 +1324,7 @@
       }
 
       if (outcome.type === 'error') {
-        var message = (outcome.error && outcome.error.message) || '渲染失败';
+        var syntax = outcome.error && outcome.error.syntax;
         // Never judge a diagram nobody has looked at: a background failure just
         // stops the attempt, so the reader gets an ordinary render on arrival.
         if (background) {
@@ -1321,7 +1333,8 @@
         }
         clearJob();
         finishTiming(target, 'failed');
-        target.card.showError('渲染失败', true, message);
+        target.card.showError('渲染失败', true, syntax ? 'Mermaid 语法错误' : '请检查源码或重试', null,
+          syntax && target.fence && target.fence.rejected ? { ...syntax, suggestions: false } : syntax);
         noteNegative(job ? job.key : target.key);
         return;
       }
@@ -1433,6 +1446,19 @@
 
     return {
       rerenderAll: rerenderAll,
+      mountedCards: function (root) {
+        var record = roots.get(root);
+        if (!record) return [];
+        return Array.from(record.cards.values()).map(function (entry) { return entry.card; })
+          .filter(function (card) { return card && card.el.isConnected; })
+          .sort(function (a, b) { return a.el.compareDocumentPosition(b.el) & 4 ? -1 : 1; });
+      },
+      cancelPrerender: cancelBackground,
+      refreshPreferences: function (changed) {
+        roots.forEach(function (record) {
+          record.cards.forEach(function (entry) { entry.card.refreshPreferences(changed); });
+        });
+      },
       refreshVisibility: refreshVisibility,
       /** QA: force a prerender attempt past the quiet gate. */
       schedulePrerender: schedulePrerender,

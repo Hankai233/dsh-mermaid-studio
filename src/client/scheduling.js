@@ -33,7 +33,7 @@
         var rank = 3;
         var distance = Infinity;
         var since = Infinity;
-        if (visible && visible.manual) rank = 0;
+        if (visible && visible.manual) rank = job.preview ? 0.5 : 0;
         else if (scrolling) {
           if (!measuringScroll) wakeAt = Math.min(wakeAt, scrollAt + SCROLL_SETTLE);
           continue;
@@ -46,7 +46,7 @@
           distance = visible.distance;
           var overdue = Math.max(since, fastAt, protectedAt) + STARVATION_LIMIT;
           if (at >= overdue) rank = 1;
-          else if (at >= inputUntil || job.source.length <= MMS.CONFIG.PRERENDER_MAX_CHARS) rank = 2;
+          else if (at >= inputUntil || job.source.length <= MMS.CONFIG.PRERENDER_MAX_CHARS) rank = job.preview ? 2.5 : 2;
           else { wakeAt = Math.min(wakeAt, inputUntil, overdue); continue; }
         } else {
           // A scroll/layout event can arrive before the intersection callback.

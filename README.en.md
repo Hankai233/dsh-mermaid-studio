@@ -24,7 +24,9 @@ English | [中文](README.md)
 - **Fullscreen**: a CSS overlay, not the system F11. It fills the entire window below the host title bar, with no outer backdrop, border or rounded corners, and the canvas refits and re-centres as the window resizes. Esc closes it and focus returns to the trigger; the zoom percentage is editable. The floating toolbar also switches layout and automatic colors and keeps zoom, export and exit controls. See below for the controls and their states.
 - **Export and copy**: download the filtered SVG or copy the current Mermaid source from either view. You can select and copy the source manually if clipboard access fails.
 - **Logging**: rendering, injection and SVG export report `debug` / `warn` / `error` through Cordis's `ctx.logger('dsh-mermaid-studio')`; successful renders and exports are debug, while failures, timeouts and breaker events are warn/error. The last 200 structured records stay in memory and are available from `__mmsDebug.logs()`; diagram source and SVG text are never logged.
-- **Theme**: always follows the host's light/dark mode, with separate cache entries for each.
+- **Reading large flowcharts**: search for nodes with Ctrl/⌘+F in fullscreen and press Enter to cycle through matches. Select a node to highlight its immediate neighbors, or pan with the minimap.
+- **Directory and editor**: filter and jump to mounted diagrams in the current chat view. Edit an in-memory copy, preview it, copy it or download it as `.mmd`. Syntax errors can show a line number, with a previewable suggestion for eligible labels.
+- **Preferences**: use the plugin details to change the theme, card height, font size, reading controls and cache. The theme follows DSH by default.
 
 ### Color and layout controls in fullscreen
 

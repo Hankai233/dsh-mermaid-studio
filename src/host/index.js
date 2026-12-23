@@ -22,7 +22,14 @@ const DEFAULTS = { cacheEnabled: true };
 
 function normalizeConfig(config) {
   const value = config && typeof config === 'object' ? config : {};
+  const fields = ['theme', 'autoColors', 'autoVertical', 'cardHeight', 'fontSize', 'highlight',
+    'minimap', 'doubleClick', 'repair', 'downloadFormat', 'pngScale', 'pngBackground',
+    'performance', 'prerender', 'cacheEnabled', 'cacheMB'];
+  const explicit = fields.filter((key) => Object.hasOwn(value, key) &&
+    ['string', 'boolean', 'number'].includes(typeof value[key]));
   return {
+    ...Object.fromEntries(explicit.map((key) => [key, value[key]])),
+    explicit,
     cacheEnabled: value.cacheEnabled === undefined ? DEFAULTS.cacheEnabled : value.cacheEnabled === true,
     pngEnabled: value.pngEnabled === true,
     imageClipboardEnabled: value.imageClipboardEnabled === true,

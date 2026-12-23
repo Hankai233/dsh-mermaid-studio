@@ -220,6 +220,25 @@ function setCapOneKb(MMS) {
   MMS.CONFIG.CACHE_MAX_MB = 1000 / (1024 * 1024);
 }
 
+test('clear waits for in-flight writes and ignores records from the previous generation', async () => {
+  const idb = createIdb();
+  const { MMS, stats } = await loadCache(idb);
+  const cache = MMS.createCache({ stats, config: { cacheEnabled: true } });
+  const previous = cache.generation();
+  const inflight = cache.put(record(cache, MMS, 'in-flight', 64), previous);
+  const clearing = cache.clear();
+  assert.equal(cache.isClearing(), true);
+  assert.equal(await cache.get('in-flight'), null);
+  assert.equal(await cache.put(record(cache, MMS, 'old-job', 64), previous), false);
+  await inflight;
+  assert.equal(await clearing, true);
+  assert.equal(cache.isClearing(), false);
+  assert.equal(await cache.put(record(cache, MMS, 'late', 64), previous), false);
+  assert.deepEqual({ ...await cache.usage() }, { entries: 0, memory: 0, disk: 0 });
+  await cache.put(record(cache, MMS, 'new-job', 64), cache.generation());
+  assert.ok(await cache.get('new-job'));
+});
+
 test('put() does not read the whole store once the cache is warm', async () => {
   const idb = createIdb();
   const { MMS, stats } = await loadCache(idb);

@@ -197,8 +197,8 @@ test('queue debug records and render failures flow through the logger without so
   assert.equal(failed.level, 'error');
   assert.equal(failed.data.uid, 'u2');
   assert.equal(failed.data.key, 'key-2');
-  assert.equal(failed.error.message, 'Parse error: bad diagram');
-  assert.match(failed.error.stack, /Parse error: bad diagram/);
+  assert.equal(failed.data.category, 'engine');
+  assert.equal(failed.error, null);
   assert.equal(stats.errorCount, 1);
   assert.equal(JSON.stringify(log.entries()).includes('SECRET_SOURCE_TEXT'), false);
   assert.equal(JSON.stringify(log.entries()).includes('SECRET_SVG_TEXT'), false);

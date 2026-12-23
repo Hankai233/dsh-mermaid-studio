@@ -36,8 +36,8 @@
    * layout (the only place it could plausibly matter) while changing how labels
    * wrap and clip. Measured in qa/bench-insert-layout.mjs.
    */
-  function baseConfig(theme, fontFamily) {
-    return {
+  function baseConfig(theme, fontFamily, fontSize) {
+    var config = {
       startOnLoad: false,
       securityLevel: 'strict',
       suppressErrorRendering: true,
@@ -48,6 +48,12 @@
       flowchart: {nodeSpacing: 32, rankSpacing: 32, padding: 14},
       fontFamily: fontFamily
     };
+    if (fontSize) {
+      config.fontSize = fontSize;
+      config.themeVariables.fontSize = fontSize + 'px';
+      config.sequence = { actorFontSize: fontSize, messageFontSize: fontSize, noteFontSize: fontSize };
+    }
+    return config;
   }
 
   /** Same test doRender() uses to pick the flowchart font stack. */
@@ -60,7 +66,7 @@
   }
 
   /** `cfg:` part of the cache key: fixed keys, fixed order, no JSON.stringify. */
-  function configToken(theme, fontFamily) {
+  function configToken(theme, fontFamily, fontSize) {
     var dark = theme === 'dark';
     return [
       'theme=' + (dark ? 'dark' : 'default'),
@@ -72,7 +78,7 @@
       'maxEdges=2000',
       'themeLineColor=' + (dark ? '#b6c6d9' : 'none'),
       'flowchart=nodeSpacing32,rankSpacing32,padding14'
-    ].join(';');
+    ].join(';') + (fontSize ? ';fontSize=' + fontSize : '');
   }
 
   function createMermaidInstance() {
@@ -185,7 +191,7 @@
       var renderId = job.renderId || nextRenderId(job.uid);
       try {
         if (usesFlowchartFont(job.source)) fontFamily = FLOWCHART_FONT;
-        engine.initialize(baseConfig(job.theme, fontFamily));
+        engine.initialize(baseConfig(job.theme, fontFamily, job.fontSize));
         var type = job.estimate && job.estimate.type;
         var layoutCold = type && (!measuredTypes.has(type) || type === 'other');
         var layoutAt = type ? g.performance.now() : 0;
@@ -201,6 +207,14 @@
           },
           function (error) {
             cleanupTemp(renderId);
+            if (MMS.repair) {
+              var location = MMS.repair.classify(error, job.source);
+              if (location) {
+                var failure = new Error('Mermaid 语法错误');
+                failure.syntax = location;
+                throw failure;
+              }
+            }
             throw error;
           }
         );

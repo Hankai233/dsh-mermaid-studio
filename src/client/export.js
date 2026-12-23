@@ -78,6 +78,7 @@
 
   function serializeSvg(svg, options) {
     var clone = normalizeRoot(svg.cloneNode(true), options);
+    if (MMS.diagram) MMS.diagram.clearMarks(clone);
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + new g.XMLSerializer().serializeToString(clone);
   }
 
@@ -113,6 +114,7 @@
     // The stage owns these sizing overrides. Preserve authored fills and fonts.
     ['width', 'height', 'max-width'].forEach(function (name) { clone.style.removeProperty(name); });
     clone.querySelectorAll('[data-mms-export-ignore]').forEach(function (node) { node.remove(); });
+    if (MMS.diagram) MMS.diagram.clearMarks(clone);
     return new Blob([new g.XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' });
   }
 
@@ -289,13 +291,19 @@
       exportVector: exportVector,
       exportLogs: exportLogs,
       pngEnabled: config.pngEnabled === true,
+      defaultFormat: function () { return config.downloadFormat; },
+      setImageDefaults: function () { imagePreferences = { scale: config.pngScale || 2, background: config.pngBackground || 'diagram' }; },
       pngUnavailableReason: pngUnavailableReason,
       isImageBusy: function () { return imageTask; },
       canCopyImage: canCopyImage,
-      imagePreferences: imagePreferences,
+      get imagePreferences() { return imagePreferences; },
+      set imagePreferences(value) { imagePreferences = value; },
       makePng: makePng,
       downloadPng: downloadPng,
       serializeSvg: serializeSvg,
+      downloadSource: function (source, hash) {
+        download(new Blob([source], { type: 'text/plain;charset=utf-8' }), filename('mmd', hash));
+      },
       filename: filename
     };
   }

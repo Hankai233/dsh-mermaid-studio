@@ -25,11 +25,15 @@
     var stopCard = null;
     var ownerCard = null;
     var share = null;
+    var reading = null;
+    var cloneSvg = options.cloneSvg || function (svg) { return svg.cloneNode(true); };
 
     function close() {
       if (!overlay) return;
       share.dispose();
       share = null;
+      if (reading) reading.dispose();
+      reading = null;
       if (stopCard) {
         stopCard();
         stopCard = null;
@@ -58,6 +62,11 @@
     function onKeyDown(event) {
       if (event.isComposing) return;
       if (event.key === 'Escape' && share && share.dismiss(true)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (reading && reading.keydown(event)) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -204,7 +213,7 @@
       viewport.setAttribute('aria-label', '图表画布：Ctrl 滚轮缩放，拖拽平移，双击适应');
       var stage = doc.createElement('div');
       stage.className = 'mms-stage';
-      var svg = card.getSvg().cloneNode(true);
+      var svg = cloneSvg(card.getSvg());
       stage.appendChild(svg);
       viewport.appendChild(stage);
 
@@ -232,17 +241,17 @@
       function refreshSvg(refit) {
         var source = card.getDisplayedSvg ? card.getDisplayedSvg() : card.getSvg();
         if (!source) return;
-        var next = source.cloneNode(true);
+        var next = cloneSvg(source);
         if (stage.firstElementChild) stage.replaceChild(next, stage.firstElementChild);
         else stage.appendChild(next);
-        if (!refit) return;
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(function () {
-            if (controller && overlay) controller.fitPage();
-          });
-        } else if (controller) {
-          controller.fitPage();
+        var view = controller;
+        function update() {
+          if (controller !== view || stage.firstElementChild !== next) return;
+          if (refit && view) view.fitPage();
+          if (reading) reading.replace(next);
         }
+        if (refit && typeof requestAnimationFrame === 'function') requestAnimationFrame(update);
+        else update();
       }
 
       function onCardUpdate(reason) {
@@ -313,7 +322,11 @@
         exporter: exporter, logger: log, root: shell, status: shareStatus,
         getSvg: function () { return card.getSvg() ? stage.firstElementChild : null; },
         getHash: function () { return card.getHash(); },
-        readSource: function () { return card.readShareSource ? card.readShareSource() : { text: '' }; }
+        readSource: function () { return card.readShareSource ? card.readShareSource() : { text: '' }; },
+        actions: options.openEditor ? [{ label: '编辑副本',
+          enabled: function () { return !!card.readShareSource().text; },
+          run: function () { options.openEditor(card); }
+        }] : []
       });
       if (share.imageButton) bar.appendChild(share.imageButton);
       bar.appendChild(share.trigger);
@@ -329,8 +342,20 @@
         viewport: viewport,
         stage: stage,
         alwaysZoom: true,
-        onScale: showScale
+        onScale: showScale,
+        doubleClick: function () { return options.config && options.config.doubleClick; }
       });
+      if (MMS.reading) {
+        overlay.dataset.diagramTheme = options.config && options.config.theme !== 'follow' ? options.config.theme : '';
+        reading = MMS.reading.create({
+          bar: bar, shell: shell, before: share.trigger, viewport: viewport, controller: controller,
+          enabled: function () { return !options.config || options.config.highlight !== false; },
+          minimap: function () { return options.config && options.config.minimap || 'auto'; },
+          getLock: function () { return card.getNodeLock && card.getNodeLock(); },
+          onLock: function (id) { if (card.setNodeLock) card.setNodeLock(id); }
+        });
+        reading.replace(svg);
+      }
       ownerCard = card;
       if (typeof card.pauseLayout === 'function') {
         try { card.pauseLayout(); } catch (error) { /* best effort */ }
@@ -354,6 +379,7 @@
     return {
       open: open,
       close: close,
+      refresh: function () { if (reading) reading.refresh(); },
       isOpen: function () {
         return !!overlay;
       }

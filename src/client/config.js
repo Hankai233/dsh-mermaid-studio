@@ -123,6 +123,106 @@
   };
 
   var DEFAULTS = { cacheEnabled: true };
+  var PREF_KEY = 'mms:preferences';
+  var PREFERENCES = {
+    theme: ['follow', 'light', 'dark'],
+    autoColors: [true, false],
+    autoVertical: [true, false],
+    cardHeight: 70,
+    fontSize: 0,
+    highlight: [true, false],
+    minimap: ['auto', 'always', 'off'],
+    doubleClick: ['toggle', 'off'],
+    repair: ['suggest', 'auto', 'off'],
+    downloadFormat: ['svg', 'png'],
+    pngScale: [2, 1, 3],
+    pngBackground: ['diagram', 'transparent', 'white'],
+    performance: ['balanced', 'conservative', 'active'],
+    prerender: [true, false],
+    cacheEnabled: [true, false],
+    cacheMB: [32, 16, 64, 128]
+  };
+
+  function validPref(key, value) {
+    var spec = PREFERENCES[key];
+    if (Array.isArray(spec)) return spec.includes(value);
+    if (!Number.isInteger(value)) return false;
+    if (key === 'cardHeight') return value >= 40 && value <= 90;
+    if (key === 'fontSize') return value === 0 || (value >= 12 && value <= 24);
+    return false;
+  }
+
+  function readPreferences() {
+    try {
+      var document = JSON.parse(readLs(PREF_KEY));
+      return document && document.schema === 1 && document.values || {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function createPreferences(config) {
+    var injected = g[CONFIG_GLOBAL] || {};
+    var legacyHost = !Array.isArray(injected.explicit);
+    var values = readPreferences();
+    var listeners = new Set();
+    var sources = {};
+    var temporary = null;
+
+    function apply() {
+      var changed = [];
+      Object.keys(PREFERENCES).forEach(function (key) {
+        var spec = PREFERENCES[key];
+        var host = (!legacyHost && injected.explicit.includes(key)) || (legacyHost && key === 'cacheEnabled');
+        var stored = values[key];
+        var old = key === 'cacheEnabled' && readLs(LS_CACHE);
+        var value = Array.isArray(spec) ? spec[0] : spec;
+        var source = '默认';
+        if (old === 'true' || old === 'false') { value = old === 'true'; source = '本地'; }
+        if (validPref(key, stored)) { value = stored; source = temporary ? '本窗口' : '本地'; }
+        if (host && validPref(key, injected[key])) { value = injected[key]; source = '宿主'; }
+        if (key === 'downloadFormat' && value === 'png' && !config.pngEnabled) value = 'svg';
+        if (config[key] !== value) changed.push(key);
+        config[key] = value;
+        sources[key] = source;
+      });
+      listeners.forEach(function (listener) { listener(changed); });
+    }
+
+    function persist(next) {
+      try {
+        g.localStorage.setItem(PREF_KEY, JSON.stringify({ schema: 1, values: next }));
+        temporary = null;
+      } catch (error) {
+        temporary = next;
+      }
+      values = next;
+      apply();
+      return !temporary;
+    }
+
+    function storage(event) {
+      if (event.key !== PREF_KEY && event.key !== LS_CACHE && event.key !== null) return;
+      if (!temporary) values = readPreferences();
+      apply();
+    }
+
+    apply();
+    g.addEventListener('storage', storage);
+    return {
+      sources: sources,
+      set: function (key, value) {
+        if (!validPref(key, value) || sources[key] === '宿主') return false;
+        return persist({ ...(temporary || readPreferences()), [key]: value });
+      },
+      reset: function () {
+        try { g.localStorage.removeItem(LS_CACHE); } catch (error) { /* local-only mode */ }
+        return persist({});
+      },
+      subscribe: function (listener) { listeners.add(listener); return function () { listeners.delete(listener); }; },
+      dispose: function () { listeners.clear(); g.removeEventListener('storage', storage); }
+    };
+  }
 
   function readLs(key) {
     try {
@@ -152,7 +252,8 @@
 
     if (present) {
       source = 'inject';
-      cacheEnabled = injected.cacheEnabled === undefined ? null : injected.cacheEnabled === true;
+      cacheEnabled = (Array.isArray(injected.explicit) && !injected.explicit.includes('cacheEnabled')) ||
+        injected.cacheEnabled === undefined ? null : injected.cacheEnabled === true;
     } else {
       source = 'localStorage';
     }
@@ -179,10 +280,10 @@
 
   /** Uninstall: remove every preference this plugin ever wrote. */
   function clearPrefs() {
-    var ls = g.localStorage;
-    if (!ls) return;
     var doomed = [];
     try {
+      var ls = g.localStorage;
+      if (!ls) return;
       for (var i = 0; i < ls.length; i += 1) {
         var key = ls.key(i);
         if (key && key.indexOf('mms:') === 0) doomed.push(key);
@@ -196,6 +297,7 @@
   MMS.CONFIG = CONFIG;
   MMS.DEFAULTS = DEFAULTS;
   MMS.resolveConfig = resolveConfig;
+  MMS.createPreferences = createPreferences;
   MMS.readLs = readLs;
   MMS.writeLs = writeLs;
   MMS.clearPrefs = clearPrefs;

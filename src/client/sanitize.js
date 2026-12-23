@@ -701,7 +701,9 @@
     return {
       sanitize: sanitize,
       inject: inject,
-      templateCount: function () { return templates.size; }
+      clone: function (svg) { return importDiagram(svg, svg.id); },
+      templateCount: function () { return templates.size; },
+      clearTemplates: function () { templates.clear(); templateBytes = 0; }
     };
   }
 

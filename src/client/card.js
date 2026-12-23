@@ -212,26 +212,13 @@
     return {custom: custom, classes: classes, groups: groups};
   }
 
-  function flowEndpoints(id, classes, ids) {
-    var a = /(?:^|\s)LS-([^\s]+)/.exec(classes), b = /(?:^|\s)LE-([^\s]+)/.exec(classes);
-    if (a && b) return [a[1], b[1]];
-    var match = /^L_(.+)_\d+$/.exec(id);
-    if (!match) return null;
-    var pair = match[1];
-    for (var i = pair.indexOf('_'); i >= 0; i = pair.indexOf('_', i + 1)) {
-      var left = pair.slice(0,i), right = pair.slice(i+1);
-      if (ids.has(left) && ids.has(right)) return [left,right];
-    }
-    return null;
-  }
-
   /**
    * mermaid prefixes every id it generates with the diagram id: `flowchart-A-1`
    * for a node, `flowchart-sg1` for a cluster. The hints are keyed by the ids the
    * author wrote, so the prefix has to come off before any lookup.
    */
   function bareId(id) {
-    return String(id || '').replace(/^flowchart-(.+)-\d+$/, '$1').replace(/^flowchart-(.+)$/, '$1');
+    return MMS.diagram.bareId(id);
   }
 
   /**
@@ -267,13 +254,13 @@
     }
     try {
       svg.querySelectorAll('g.node').forEach(function (el) {
-        var id = bareId(el.id);
+        var id = bareId(MMS.diagram.localId(svg, el.id));
         nodes.set(id, {el:el, incoming:0, outgoing:0});
       });
       var line = dark ? '#b6c6d9' : '#526782';
       var customLinks = /(?:^|[;\n])\s*linkStyle\s/i.test(source);
       svg.querySelectorAll('path.flowchart-link').forEach(function (path) {
-        var pair = flowEndpoints(path.id, path.getAttribute('class') || '', nodes);
+        var pair = MMS.diagram.endpoints(MMS.diagram.localId(svg, path.id), path.getAttribute('class') || '', nodes);
         if (pair && nodes.has(pair[0]) && nodes.has(pair[1])) {
           nodes.get(pair[0]).outgoing++; nodes.get(pair[1]).incoming++;
         }
@@ -304,10 +291,10 @@
       svg.querySelectorAll('g.cluster').forEach(function (el) {
         var rect = el.querySelector(':scope > rect');
         if (!rect) return;
-        var own = el.getAttribute('data-id') || el.id;
+        var own = MMS.diagram.localId(svg, el.getAttribute('data-id') || el.id);
         if (authored(el, bareId(own)) || rect.style.fill || rect.style.stroke) return;
         var candidates = [own];
-        el.querySelectorAll('g.node').forEach(function (node) { candidates.push(node.id); });
+        el.querySelectorAll('g.node').forEach(function (node) { candidates.push(MMS.diagram.localId(svg, node.id)); });
         var colors = palette[clusterGroup(candidates, hints) || 'aux'];
         set(rect,'fill',colors[1]); set(rect,'fill-opacity',dark ? '0.085' : '0.065');
         set(rect,'stroke',colors[1]); set(rect,'stroke-opacity','0.55');
@@ -318,7 +305,9 @@
   }
 
   MMS.flowInternals = {
-    flowColors, flowRole, flowHints, flowEndpoints, bareId, clusterGroup,
+    flowColors, flowRole, flowHints, flowEndpoints: function (id, classes, ids) {
+      return MMS.diagram.endpoints(id, classes, ids);
+    }, bareId, clusterGroup,
     verticalSource, preferVertical
   };
 
@@ -453,7 +442,8 @@
       manualLayout: false,
       canRotate: false,
       originalSize: null,
-      colorsOn: true,
+      colorsOn: config.autoColors !== false,
+      manualColors: false,
       colorsBroken: false,
       hintApplied: false,
       lastWidth: 0
@@ -483,6 +473,10 @@
     errorHead.setAttribute('role', 'alert');
     var errorDetail = el('pre', 'mms-error-detail');
     var errorActions = el('div', 'mms-error-actions');
+    var repairBox = el('div', 'mms-repair');
+    var repairTicket = null;
+    var autoRepairSource = null;
+    var originalSyntax = null;
     var exportLogsButton = textButton('导出日志', '导出日志', function () {
       try {
         app.exporter.exportLogs();
@@ -509,9 +503,11 @@
     errorActions.appendChild(retryButton);
     errorActions.appendChild(resetButton);
     errorActions.appendChild(exportLogsButton);
+    errorActions.appendChild(textButton('编辑副本', '编辑 Mermaid 副本', function () { app.openEditor(card); }));
     errorBox.appendChild(errorHead);
     errorBox.appendChild(errorActions);
     errorBox.appendChild(errorDetail);
+    errorBox.appendChild(repairBox);
 
     viewport.appendChild(stage);
     viewport.appendChild(skeleton);
@@ -566,6 +562,7 @@
     function toggleColors() {
       if (colorButton.hidden) return false;
       state.colorsOn = !state.colorsOn;
+      state.manualColors = true;
       state.colorsBroken = false; // an explicit click may retry what the auto pass gave up on
       updateColors(stage.firstElementChild);
       share.invalidate();
@@ -594,6 +591,7 @@
     }
     function considerLayout(width, content) {
       state.lastWidth = width;
+      if (config.autoVertical === false) return;
       if (state.phase !== 'ready' || state.manualLayout || !state.canRotate || layoutButton.disabled) return;
       if (!state.vertical) state.originalSize = content;
       var size = state.originalSize;
@@ -602,7 +600,7 @@
       if (vertical === !!state.vertical) return;
       var source = card.source;
       requestAnimationFrame(function () {
-        if (!disposed && root.isConnected && card.source === source && !state.manualLayout &&
+        if (!disposed && root.isConnected && card.source === source && !state.manualLayout && config.autoVertical !== false &&
             !layoutButton.disabled && state.phase === 'ready' && vertical !== !!state.vertical) {
           writeLayoutHint(card.source, {
             vert: vertical,
@@ -638,7 +636,12 @@
       exporter: app.exporter, logger: app.logger, root: root, status: shareStatus,
       getSvg: function () { return card.getSvg(); },
       getHash: keyNow,
-      readSource: readShareSource
+      readSource: readShareSource,
+      actions: [
+        { label: '编辑副本', enabled: function () { return !!readShareSource().text; },
+          run: function () { app.openEditor(card); } },
+        { label: '本对话图表', run: function () { app.openDirectory(card); } }
+      ]
     });
     var fullscreenButton = iconButton(icon(ICONS.expand), '全屏查看', function () {
       app.openViewer(card);
@@ -661,12 +664,29 @@
     root.appendChild(shareStatus);
 
     var inViewer = false;
+    var relations = null;
+    var lockedNode = null;
+    var relationStatus = el('div', 'mms-relation-status');
+    relationStatus.setAttribute('role', 'status');
+    root.appendChild(relationStatus);
     var controller = MMS.createViewport({
       viewport: viewport,
       stage: stage,
       onFit: considerLayout,
-      onScale: function () {}
+      onScale: function () {},
+      heightRatio: function () { return (config.cardHeight || 70) / 100; },
+      doubleClick: function () { return config.doubleClick; }
     });
+
+    function bindRelations(svg) {
+      if (relations) relations.dispose();
+      relations = svg && MMS.diagram.bind({
+        svg: svg, viewport: viewport, status: relationStatus, locked: lockedNode,
+        enabled: function () { return config.highlight !== false; },
+        onLock: function (id) { lockedNode = id; },
+        focus: function (node) { controller.focusRect(controller.contentRect(node.el), 24, 0); }
+      });
+    }
 
     var statusTimer = null;
     function flash(text) {
@@ -784,6 +804,7 @@
       var timing = meta && meta.timing;
       if (timing) timing.injectStartAt = stats.performance.now();
       try {
+        resetRepair();
         var result = app.sanitizer.inject(stage, svgString, renderId, meta && meta.cacheId);
         state.svgString = svgString;
         state.renderId = renderId;
@@ -795,12 +816,14 @@
         rememberSize(result.svg);
         clearSkeletonSize();
         setPhase('ready');
+        bindRelations(result.svg);
         layoutButton.disabled = false;
         layoutButton.hidden = !state.canRotate;
         layoutButton.textContent = state.vertical ? (state.manualLayout ? '恢复横排' : '自动纵排 · 恢复横排') : '切换纵排';
         layoutButton.title = layoutButton.textContent;
         layoutButton.setAttribute('aria-label', layoutButton.title);
         root.setAttribute('aria-label', (meta && meta.title) || 'Mermaid 图');
+        root.dataset.diagramTheme = config.theme === 'follow' ? '' : config.theme;
         viewButton.hidden = false;
         // One fit, in the frame after insertion: a second fit forced another
         // full layout of a 3693 px SVG (measured: a 191 ms long task on first
@@ -849,7 +872,85 @@
       }
     }
 
-    function showError(message, retryable, detail, primaryAction) {
+    function resetRepair() {
+      if (repairTicket) repairTicket.cancel();
+      repairTicket = null;
+      repairBox.replaceChildren();
+    }
+
+    function showRepair(syntax) {
+      resetRepair();
+      if (!syntax) return;
+      var raw = readShareSource();
+      if (raw.fragment || !raw.text) return;
+      var location = MMS.repair.locate(syntax, raw.text);
+      if (!location) return;
+      repairBox.append(el('p', '', (location.original ? '原文' : '渲染输入') + '第 ' + location.line + ' 行'));
+      if (location.context.length) {
+        var context = el('pre', 'mms-repair-context');
+        location.context.forEach(function (entry) {
+          context.append(el('span', entry.line === location.line ? 'mms-repair-line' : '',
+            entry.line + '  ' + entry.text));
+        });
+        repairBox.append(context);
+      }
+      var change = syntax.suggestions === false ? null : location.candidate;
+      if (!change || config.repair === 'off') return;
+      var details = el('details');
+      details.append(el('summary', '', '查看修复差异'), el('pre', '', '− ' + change.before + '\n+ ' + change.after));
+      var result = el('div', 'mms-repair-preview');
+      var status = el('p');
+      status.setAttribute('role', 'status');
+      var preview = textButton('预览修复', '预览建议修复', function () { attempt(true); });
+      var undo = textButton('恢复原错误视图', '关闭修复预览', function () {
+        if (repairTicket) repairTicket.cancel();
+        repairTicket = null;
+        result.replaceChildren();
+        status.textContent = '';
+        preview.disabled = false;
+        undo.hidden = true;
+      });
+      undo.hidden = true;
+      var copy = textButton('复制修复稿', '复制修复后的 Mermaid 源码', async function () {
+        try {
+          await g.navigator.clipboard.writeText(change.text);
+          status.textContent = '已复制修复稿';
+        } catch (error) {
+          var field = el('textarea');
+          field.readOnly = true;
+          field.setAttribute('aria-label', '手动复制修复稿');
+          field.value = change.text;
+          status.replaceChildren(field);
+          field.select();
+        }
+      });
+      repairBox.append(details, preview, undo, copy,
+        textButton('编辑建议稿', '用编辑器继续修改建议稿', function () { app.openEditor(card, change.text); }),
+        status, result);
+
+      function attempt(manual) {
+        if (repairTicket || readShareSource().text !== raw.text) return;
+        preview.disabled = true;
+        undo.hidden = false;
+        status.textContent = '等待修复预览';
+        var ticket = app.preview(card, change.text, manual);
+        repairTicket = ticket;
+        ticket.promise.then(function (outcome) {
+          if (repairTicket !== ticket || disposed || readShareSource().text !== raw.text) return;
+          if (outcome.svg) {
+            result.replaceChildren(outcome.svg);
+            status.textContent = '已预览 1 处修复';
+          } else status.textContent = '修复预览失败 · ' + outcome.error;
+        });
+      }
+
+      if (config.repair === 'auto' && autoRepairSource !== raw.text) {
+        autoRepairSource = raw.text;
+        attempt(false);
+      }
+    }
+
+    function showError(message, retryable, detail, primaryAction, syntax) {
       if (state.vertical && !disposed) {
         var failedSize = state.originalSize;
         writeLayoutHint(card.source, {
@@ -874,6 +975,8 @@
       // disabled forever: showSvg() is the only other place that re-enables it.
       layoutButton.disabled = false;
       state.error = { message: message, detail: detail || '' };
+      originalSyntax = syntax || null;
+      bindRelations(null);
       state.retryable = retryable !== false;
       errorHead.textContent = message;
       errorDetail.textContent = detail || '';
@@ -888,6 +991,7 @@
       if (stats) stats.error(message);
       stats.publish();
       notifyControls('error');
+      showRepair(originalSyntax);
     }
 
     function showOverLong() {
@@ -917,7 +1021,12 @@
       displaySource: function (source) {
         if (source !== card.source) {
           share.invalidate();
+          resetRepair();
+          originalSyntax = null;
+          autoRepairSource = null;
           card.sourceChangedAt = Date.now();
+          lockedNode = null;
+          if (relations) relations.unlock();
           state.vertical = state.manualLayout = false;
           state.originalSize = null;
           state.hintApplied = false;
@@ -931,7 +1040,7 @@
             if (hint.manual) {
               state.manualLayout = true;
               state.vertical = !!hint.vert;
-            } else if (hint.vert && verticalSource(source) !== source) {
+            } else if (config.autoVertical !== false && hint.vert && verticalSource(source) !== source) {
               state.vertical = true;
             }
           }
@@ -945,12 +1054,14 @@
         if (block && block.parentNode) block.parentNode.insertBefore(root, block);
       },
       readShareSource: readShareSource,
+      getSourceBlock: function () { return mountedBlock; },
       setSkeletonSize: setSkeletonSize,
       presize: presize,
       showSvg: showSvg,
       showError: showError,
       showOverLong: showOverLong,
       showPending: function () {
+        resetRepair();
         skeleton.removeAttribute('data-rendering');
         renderLabel.textContent = '排队中';
         setPhase('pending');
@@ -991,9 +1102,27 @@
       },
       toggleColors: toggleColors,
       toggleLayout: toggleLayout,
+      refreshPreferences: function (changed) {
+        if (changed.includes('autoColors') && !state.manualColors) {
+          state.colorsOn = config.autoColors;
+          updateColors(card.getSvg());
+          share.invalidate();
+          notifyControls('colors');
+        }
+        if (changed.includes('autoVertical') && !state.manualLayout && state.vertical && !config.autoVertical) {
+          state.vertical = false;
+          layoutButton.disabled = false;
+        }
+        if (changed.includes('cardHeight')) controller.refit();
+        if (changed.includes('highlight') && relations) relations.refresh();
+        if (changed.includes('repair') && state.phase === 'error') showRepair(originalSyntax);
+      },
+      getNodeLock: function () { return lockedNode; },
+      setNodeLock: function (id) { lockedNode = id; },
       suspend: function () {
         if (disposed || inViewer || state.phase !== 'ready' || viewport.hasAttribute('data-dragging')) return false;
         undoColors = null;
+        bindRelations(null);
         stage.replaceChildren();
         state.sanitized = null;
         state.svgString = null;
@@ -1007,6 +1136,7 @@
       },
       resumeLayout: function () {
         inViewer = false;
+        bindRelations(card.getSvg());
         controller.resume();
       },
       subscribe: function (listener) {
@@ -1031,6 +1161,8 @@
       dispose: function () {
         if (disposed) return;
         disposed = true;
+        resetRepair();
+        bindRelations(null);
         share.dispose();
         notifyControls('dispose');
         controlListeners.length = 0;
