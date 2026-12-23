@@ -1,6 +1,6 @@
 {
   "name": "@hankai233/dsh-mermaid-studio",
-  "version": "0.5.0",
+  "version": "0.4.0",
   "description": "DSH 对话中的 Mermaid 图表渲染、全屏搜索、导出、纠错与本地编辑。",
   "license": "GPL-3.0-or-later",
   "author": "Hanka",
