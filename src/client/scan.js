@@ -45,6 +45,30 @@
     var flights = new Map();
     var mounts = new Map();
     var mountFrame = null;
+    var perf = app.stats.performance;
+
+    function finishTiming(record, outcome) {
+      if (!perf || !record.timing) return;
+      perf.finish(record.timing, outcome);
+      record.timing = null;
+    }
+
+    function markMounted(record, timing) {
+      if (!timing) return;
+      timing.mountedAt = perf.now();
+      if (!g.requestAnimationFrame) return finishTiming(record, 'ready');
+      g.requestAnimationFrame(function () {
+        g.requestAnimationFrame(function () {
+          if (record.timing !== timing) return;
+          if (!record.visible || !record.card.el.isConnected || !record.block.isConnected) {
+            finishTiming(record, 'offscreen');
+          } else {
+            if (!doc.hidden) timing.approxPaintAt = perf.now();
+            finishTiming(record, 'ready');
+          }
+        });
+      });
+    }
 
     // A hit still clones, colours and lays out an SVG. Budget one per frame.
     function scheduleMount(record, run) {
@@ -87,6 +111,7 @@
     }
 
     function leaveViewport(record) {
+      finishTiming(record, 'offscreen');
       if (record.job || mounts.has(record) || record.timer || record.reading) {
         invalidate(record);
         record.needsDecide = true;
@@ -117,6 +142,9 @@
             // hours ago and re-rendered the whole conversation.
             var wasVisible = record.visible;
             record.visible = !!entry.isIntersecting;
+            if (perf && record.visible && !wasVisible && record.needsDecide) {
+              record.timing = perf.begin(entry.time);
+            }
             clearTimeout(record.releaseTimer);
             if (wasVisible && !record.visible) leaveViewport(record);
             if (record.visible && (record.needsDecide || (record.card && record.card.state.phase === 'pending' && !record.job))) {
@@ -390,6 +418,7 @@
       }
 
       if (existing) invalidate(existing);
+      if (existing) finishTiming(existing, 'cancelled');
       if (fence.overLong) {
         // Reuse the card this block already owns. Creating a fresh one here
         // used to leave the old card in the DOM (and observed) on every
@@ -404,6 +433,7 @@
           overLongRecord.source = fence.source;
           overLongRecord.dirty = false;
         }
+        finishTiming(overLongRecord, 'failed');
         overLongRecord.card.showOverLong();
         return;
       }
@@ -487,6 +517,7 @@
     }
 
     function disposeRecord(blockRecord) {
+      finishTiming(blockRecord, 'cancelled');
       invalidate(blockRecord);
       clearTimeout(blockRecord.releaseTimer);
       if (blockRecord.card) {
@@ -589,11 +620,13 @@
       if (disposed || !blockRecord.block.isConnected) return;
       clearTimer(blockRecord);
       var card = blockRecord.card;
+      if (perf && blockRecord.visible && !blockRecord.timing) blockRecord.timing = perf.begin();
       blockRecord.dirty = false;
       blockRecord.needsDecide = false;
       // Over-long sources never enter the queue: mermaid would reject them (or
       // worse, chew on them) and the engine's own limit is the same number.
       if (blockRecord.fence && blockRecord.fence.overLong) {
+        finishTiming(blockRecord, 'failed');
         card.showOverLong();
         return;
       }
@@ -615,24 +648,29 @@
       // clears the entry (app.retry), so this is never a dead end.
       var failedAt = app.negative.get(key);
       if (failedAt && Date.now() - failedAt < MMS.CONFIG.NEGATIVE_TTL_MS) {
+        finishTiming(blockRecord, 'failed');
         card.showError('渲染失败', true, '5 分钟内不自动重试；点「重试」立即重新渲染');
         return;
       }
 
       blockRecord.reading = true;
+      if (blockRecord.timing) blockRecord.timing.cacheStartAt = perf.now();
       app.cache
         .get(key)
         .then(function (record) {
           if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
           if (blockRecord.decideSeq !== decideSeq) return;
           blockRecord.reading = false;
+          if (blockRecord.timing) blockRecord.timing.cacheEndAt = perf.now();
           if (blockRecord.job && blockRecord.job.superseded) return;
           if (record) {
             scheduleMount(blockRecord, function () {
               if (blockRecord.decideSeq !== decideSeq || !blockRecord.block.isConnected) return;
-              if (card.showSvg(record.svg, record.renderId, { clamped: !!record.clamped, cacheId: key })) {
+              var timing = blockRecord.timing;
+              if (card.showSvg(record.svg, record.renderId, { clamped: !!record.clamped, cacheId: key, timing: timing })) {
                 invalidate(blockRecord);
                 blockRecord.shownSource = blockRecord.source;
+                markMounted(blockRecord, timing);
               } else {
                 enqueue(blockRecord, key, theme);
               }
@@ -645,6 +683,7 @@
           if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
           if (blockRecord.decideSeq !== decideSeq) return;
           blockRecord.reading = false;
+          if (blockRecord.timing) blockRecord.timing.cacheEndAt = perf.now();
           app.stats.error('cache get: ' + error.message);
           logEvent(app, 'error', 'cache.read.error', '读取渲染缓存失败，改为重新渲染', { key: key }, error);
           enqueue(blockRecord, key, theme);
@@ -678,6 +717,7 @@
         // renders there is now a wait the reader can actually see, so the two
         // words have to mean two different things.
         onStart: function () {
+          if (blockRecord.timing) blockRecord.timing.startedAt = perf.now();
           if (blockRecord.card && blockRecord.job === job && !job.superseded) {
             // Do not cover a diagram that is already on screen (e.g. the
             // automatic vertical switch): the old figure is a better
@@ -699,6 +739,10 @@
       blockRecord.uid = job.uid;
       var flight = flights.get(key);
       if (flight) {
+        if (blockRecord.timing) {
+          blockRecord.timing.queuedAt = perf.now();
+          blockRecord.timing.shared = true;
+        }
         flight.members.add(job);
         job.flight = flight;
         if (flight.ready) mountResult(flight, job);
@@ -734,6 +778,11 @@
       // Debounce the shared miss, not each subscriber. Warm hits skip this wait.
       function submit() {
         if (disposed || flight.stale()) return flight.onDrop();
+        if (perf) flight.members.forEach(function (member) {
+          if (member.record.timing && member.record.timing.queuedAt === undefined) {
+            member.record.timing.queuedAt = perf.now();
+          }
+        });
         app.stats.renderCount += 1;
         app.stats.publish();
         flight.handle = app.queue.push(flight);
@@ -1106,8 +1155,10 @@
           }
           return;
         }
-        var injected = target.card.showSvg(outcome.svg, outcome.renderId, { cacheId: job ? job.key : target.key });
+        var timing = target.timing;
+        var injected = target.card.showSvg(outcome.svg, outcome.renderId, { cacheId: job ? job.key : target.key, timing: timing });
         if (!injected) {
+          finishTiming(target, 'failed');
           app.stats.error('injection rejected');
           logEvent(app, 'error', 'render.inject.rejected', 'Mermaid 渲染结果注入被拒绝', {
             key: job ? job.key : target.key,
@@ -1122,6 +1173,7 @@
           return;
         }
         target.shownSource = target.source;
+        markMounted(target, timing);
         var svg = target.card.getSvg();
         if (svg) {
           // The viewBox/attributes are already the diagram's natural box. A
@@ -1160,6 +1212,7 @@
           return;
         }
         clearJob();
+        finishTiming(target, 'failed');
         target.card.showError('渲染超时（15 秒）', true, '可以重试；若连续超时请点「重置渲染器」', 'retry');
         return;
       }
@@ -1173,6 +1226,7 @@
           return;
         }
         clearJob();
+        finishTiming(target, 'failed');
         target.card.showError('渲染失败', true, message);
         noteNegative(job ? job.key : target.key);
         return;

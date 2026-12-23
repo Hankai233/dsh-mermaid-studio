@@ -203,9 +203,12 @@ async function load() {
   };
   sandbox.globalThis = sandbox;
   const context = vm.createContext(sandbox);
-  const source = await readFile(new URL('../src/client/viewer.js', import.meta.url), 'utf8');
-  vm.runInContext(source, context, { filename: 'viewer.js' });
+  for (const name of ['share.js', 'viewer.js']) {
+    const source = await readFile(new URL('../src/client/' + name, import.meta.url), 'utf8');
+    vm.runInContext(source, context, { filename: name });
+  }
   const MMS = sandbox.__MMS__;
+  MMS.icons = { build: () => doc.createElement('svg'), paths: {} };
   const controllers = [];
   MMS.createViewport = function (options) {
     const controller = {

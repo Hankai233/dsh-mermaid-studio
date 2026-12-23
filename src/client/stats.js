@@ -147,6 +147,39 @@
     return stats;
   }
 
+  function createPerformanceLedger(now) {
+    var samples = { subscriptions: [], engines: [] };
+    var counts = { waiting: 0, ready: 0, offscreen: 0, cancelled: 0, failed: 0 };
+    function append(list, sample) {
+      list.push(sample);
+      if (list.length > 256) list.shift();
+    }
+    function begin(at) {
+      counts.waiting += 1;
+      return { visibleAt: at === undefined ? now() : at };
+    }
+    function finish(sample, outcome) {
+      if (!sample || sample.outcome) return;
+      counts.waiting -= 1;
+      counts[outcome] += 1;
+      sample.outcome = outcome;
+      sample.finishedAt = now();
+      append(samples.subscriptions, sample);
+    }
+    return {
+      samples: samples,
+      counts: counts,
+      now: now,
+      begin: begin,
+      finish: finish,
+      engine: function (queuedAt, startedAt, endedAt, outcome, background) {
+        append(samples.engines, { queuedAt: queuedAt, startedAt: startedAt, endedAt: endedAt,
+          outcome: outcome, background: background });
+      }
+    };
+  }
+
   MMS.createStats = createStats;
+  MMS.createPerformanceLedger = createPerformanceLedger;
   MMS.statsInternal = { percentile: percentile };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -19,13 +19,16 @@
     var log = MMS.createLogger(ctx, { name: PACKAGE_ID });
     var stats = MMS.createStats();
     stats.setConfig(config);
+    if (config.performanceDiagnostics) {
+      stats.performance = MMS.createPerformanceLedger(function () { return g.performance.now(); });
+    }
     if (config.missing) {
       stats.configMissing = 1;
       log.warn('config.missing', 'config channel absent; using localStorage/defaults', { source: config.source });
     }
 
     var sanitizer = MMS.createSanitizer({ stats: stats });
-    var exporter = MMS.createExporter({ stats: stats, logger: log });
+    var exporter = MMS.createExporter({ stats: stats, logger: log, config: config });
     var renderer = MMS.createRenderer({ stats: stats, logger: log });
     var sizes = MMS.createSizes({ stats: stats });
     var negative = new Map();
@@ -133,6 +136,7 @@
         log.debug('perf.longtask.unavailable', 'Long Task API unavailable', null, error);
       }
     }
+    if (stats.performance) stats.performance.longTaskAvailable = !!longTasks;
 
     function theme() {
       // Always follows the host; there is no manual override any more.

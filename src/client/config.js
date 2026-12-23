@@ -1,8 +1,4 @@
-/* ── config.js — constants and the two real config keys ─────────────────────
- *
- * Only `cacheEnabled` is configurable (design §10). Everything
- * else is a constant here, so the plugin never grows a settings surface nothing
- * asked for.
+/* ── config.js — runtime constants and host config ──────────────────────────
  *
  * Config arrives from the host half through the web server's index-inject hook
  * as `globalThis.__DSH_MMS_CONFIG__`. That channel is not proven yet; when it
@@ -104,6 +100,10 @@
     ZOOM_MAX: 8,
     /** GPU texture budget per side; caps the per-diagram zoom ceiling. */
     LAYER_MAX_PX: 8192,
+    PNG_MAX_SIDE: 8192,
+    PNG_MAX_PIXELS: 8000000,
+    PNG_FONT_TIMEOUT_MS: 1500,
+    IMAGE_CONFIRM_TIMEOUT_MS: 30000,
     /** Graph bbox must keep this many px inside the viewport when panning. */
     PAN_KEEP_PX: 24,
     IDB_NAME: 'dsh-mermaid-studio',
@@ -165,6 +165,9 @@
 
     return {
       cacheEnabled: cacheEnabled,
+      pngEnabled: present && injected.pngEnabled === true,
+      imageClipboardEnabled: present && injected.imageClipboardEnabled === true,
+      performanceDiagnostics: present && injected.performanceDiagnostics === true,
       source: source,
       /** 1 when neither the host channel nor a stored override was found. */
       missing: source === 'default' ? 1 : 0

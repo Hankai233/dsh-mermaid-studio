@@ -79,6 +79,19 @@
     /* status line */
     '.mms-status{position:absolute;left:8px;bottom:6px;font:var(--dsw-font-xxxs-11,11px/1.4 inherit);color:var(--mms-label-2);pointer-events:none;opacity:0;transition:opacity .15s}',
     '.mms-status[data-on="1"]{opacity:1}',
+    '.mms-share-status[data-on="1"]{z-index:4;max-width:calc(100% - 32px);padding:3px 8px;border-radius:6px;background:var(--dsw-alias-bg-layer-2,#fff);color:var(--mms-label)}',
+    '.mms-card{container-type:inline-size}',
+    '@container (max-width:480px){.mms-float .mms-share-image{display:none}}',
+    '.mms-share-panel{box-sizing:border-box;z-index:8;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;padding:8px;border:1px solid var(--mms-border);border-radius:9px;background:var(--dsw-alias-bg-layer-2,var(--mms-bg,#fff));color:var(--mms-label);box-shadow:var(--dsw-shadow-lv2,0 6px 18px rgba(0,0,0,.18));font:13px/1.5 system-ui,sans-serif}',
+    '.mms-share-panel[popover]{position:fixed;inset:auto;margin:0}',
+    '.mms-share-panel .mms-btn{color:inherit;padding:5px 8px;font:inherit}',
+    '.mms-share-panel[role="menu"] .mms-btn{display:flex;width:100%;text-align:left;min-height:30px}',
+    '.mms-share-panel .mms-share-note{padding:0 8px;color:var(--mms-label-2);font-size:11px;max-width:185px}',
+    '.mms-share-panel[role="dialog"]{width:290px}',
+    '.mms-share-panel p{margin:4px 0 8px;overflow-wrap:anywhere}',
+    '.mms-share-panel label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:6px 0}',
+    '.mms-share-panel select,.mms-share-panel textarea{color:inherit;background:var(--dsw-alias-bg-base,var(--mms-bg,#fff));border:1px solid var(--mms-border);font:inherit}',
+    '.mms-share-panel textarea{display:block;box-sizing:border-box;width:100%;min-height:96px;resize:vertical}',
 
     /* fullscreen overlay — edge-to-edge below the host's window chrome, never a
        floating modal. DSH exposes the Windows caption height so the overlay can
@@ -91,7 +104,7 @@
     '[data-mms-overlay] .mms-vp{flex:1 1 auto;height:auto;min-height:0;background:var(--mms-bg);cursor:grab}',
     '[data-mms-overlay] .mms-float{right:16px;top:16px;box-sizing:border-box;max-width:calc(100% - 32px);flex-wrap:wrap;justify-content:flex-end}',
     '[data-mms-overlay][data-row="on"] .mms-float,[data-mms-overlay] .mms-float:focus-within{opacity:1;transform:none;pointer-events:auto}',
-    '@media (max-width:480px){[data-mms-overlay] .mms-float{position:static;align-self:flex-end;flex:none;max-width:calc(100% - 16px);margin:8px;opacity:1;transform:none;pointer-events:auto}}',
+    '@media (max-width:480px){[data-mms-overlay] .mms-float{position:static;align-self:flex-end;flex:none;max-width:calc(100% - 16px);margin:8px;opacity:1;transform:none;pointer-events:auto}.mms-float .mms-share-image{display:none}}',
     '.mms-float-scale{box-sizing:border-box;width:52px;height:24px;padding:0 4px;border:1px solid transparent;border-radius:6px;background:transparent;font:var(--dsw-font-xxxs-11,11px/1.4 ui-monospace,monospace);color:var(--mms-label-2);text-align:center;font-variant-numeric:tabular-nums;appearance:none}',
     '.mms-float-scale:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.16))}',
     '.mms-float-scale:focus{outline:none;border-color:var(--mms-accent);color:var(--mms-label);background:transparent}',

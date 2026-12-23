@@ -173,7 +173,11 @@
         clearTimeout(timer);
         clearTimeout(abandonTimer);
         running = null;
-        lastDurationMs = now() - startedAt;
+        var engineEndedAt = now();
+        lastDurationMs = engineEndedAt - startedAt;
+        if (stats && stats.performance) {
+          stats.performance.engine(job.queuedAt, startedAt, engineEndedAt, kind, !!job.background);
+        }
         if (kind === 'ready') {
           noteSuccess();
           // The one place a render duration is measured: after the promise
@@ -398,6 +402,7 @@
     }
 
     function push(job) {
+      if (job && stats && stats.performance) job.queuedAt = now();
       // Settle on the spot while the breaker is open: a job accepted here would
       // never be consumed by pump(), so this is the card's only exit (see
       // settleBlocked). reset() reopens the queue, so this is not a dead end.

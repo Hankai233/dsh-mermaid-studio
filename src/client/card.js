@@ -97,6 +97,7 @@
     reset: ['M5.24 4.71A4.3 4.3 0 1 0 10.76 4.71', 'M11.11 6.68L10.76 4.71 12.76 4.71'],
     source: ['M6 4.2L2.4 8l3.6 3.8', 'M10 4.2L13.6 8l-3.6 3.8'],
     download: ['M8 2.9v6.8', 'M5.1 6.9L8 9.8l2.9-2.9', 'M3.3 11.4v1.7c0 .5.4.9.9.9h7.6c.5 0 .9-.4.9-.9v-1.7'],
+    copyImage: ['M5 5h8.5v8.5H5z M10.5 2.5h-8v8', 'M6.5 11l2-2 1.5 1.5 1-1 2.5 2.5'],
     expand: [
       'M6 2.6H3.6c-.55 0-1 .45-1 1V6',
       'M10 2.6h2.4c.55 0 1 .45 1 1V6',
@@ -567,6 +568,7 @@
       state.colorsOn = !state.colorsOn;
       state.colorsBroken = false; // an explicit click may retry what the auto pass gave up on
       updateColors(stage.firstElementChild);
+      share.invalidate();
       notifyControls('colors');
       return true;
     }
@@ -630,11 +632,13 @@
     var viewButton = iconButton(icon(ICONS.source), '显示源代码', function () {
       setView(state.view === 'diagram' ? 'code' : 'diagram');
     });
-    // Export is SVG only: the raster path needed a second htmlLabels:false
-    // render plus a 27.8 Mpx canvas encode, which is what made the whole app
-    // stutter.
-    var exportButton = iconButton(icon(ICONS.download), '导出为 SVG 文件', function () {
-      doExportSvg();
+    var shareStatus = el('div', 'mms-status mms-share-status');
+    shareStatus.setAttribute('role', 'status');
+    var share = MMS.createShare({
+      exporter: app.exporter, logger: app.logger, root: root, status: shareStatus,
+      getSvg: function () { return card.getSvg(); },
+      getHash: keyNow,
+      readSource: readShareSource
     });
     var fullscreenButton = iconButton(icon(ICONS.expand), '全屏查看', function () {
       app.openViewer(card);
@@ -644,7 +648,8 @@
     floatBar.appendChild(zoomOutButton);
     floatBar.appendChild(resetZoomButton);
     floatBar.appendChild(viewButton);
-    floatBar.appendChild(exportButton);
+    if (share.imageButton) floatBar.appendChild(share.imageButton);
+    floatBar.appendChild(share.trigger);
     floatBar.appendChild(fullscreenButton);
 
     var status = el('div', 'mms-status');
@@ -653,6 +658,7 @@
     root.appendChild(floatBar);
     root.appendChild(canvas);
     root.appendChild(status);
+    root.appendChild(shareStatus);
 
     var inViewer = false;
     var controller = MMS.createViewport({
@@ -679,6 +685,7 @@
     }
 
     function setView(view) {
+      share.dismiss(false);
       state.view = view === 'code' ? 'code' : 'diagram';
       root.setAttribute('data-view', state.view);
       viewButton.setAttribute('aria-pressed', state.view === 'code' ? 'true' : 'false');
@@ -701,8 +708,8 @@
       zoomInButton.disabled = unavailable;
       zoomOutButton.disabled = unavailable;
       resetZoomButton.disabled = unavailable;
-      exportButton.disabled = unavailable;
       fullscreenButton.disabled = unavailable;
+      share.refresh();
     }
 
     function setSkeletonSize(width, height) {
@@ -774,6 +781,8 @@
     }
 
     function showSvg(svgString, renderId, meta) {
+      var timing = meta && meta.timing;
+      if (timing) timing.injectStartAt = stats.performance.now();
       try {
         var result = app.sanitizer.inject(stage, svgString, renderId, meta && meta.cacheId);
         state.svgString = svgString;
@@ -801,6 +810,7 @@
         });
         if (meta && meta.clamped) flash('图过大，已按比例缩放');
         notifyControls('ready');
+        if (timing) timing.injectEndAt = stats.performance.now();
         return true;
       } catch (error) {
         var cacheKey = meta && meta.cacheId ? meta.cacheId : key;
@@ -888,28 +898,14 @@
       showError(message, false, '超过 ' + MMS.CONFIG.MAX_SOURCE_CHARS + ' 字符的围栏不进入渲染队列');
     }
 
-    function doExportSvg() {
-      if (state.phase !== 'ready' || !stage.firstElementChild) {
-        logEvent(app, 'warn', 'export.skipped', '图表尚未渲染完成', { surface: 'card', key: key });
-        flash('图表尚未渲染完成');
-        return;
-      }
-      function onFailure(error) {
-        flash('导出失败：' + ((error && error.message) || '未知错误'));
-      }
-      try {
-        var pending = app.exporter.exportVector(stage.firstElementChild, key);
-        if (pending && typeof pending.then === 'function') {
-          pending.then(function () {
-            flash('已导出 SVG');
-          }, onFailure);
-        } else {
-          flash('已导出 SVG');
-        }
-      } catch (error) {
-        logEvent(app, 'error', 'export.ui.error', '导出 SVG 时发生异常', { surface: 'card', key: key }, error);
-        onFailure(error);
-      }
+    var mountedBlock;
+    function readShareSource() {
+      if (!mountedBlock || !mountedBlock.isConnected) return { text: '', fragment: false };
+      return {
+        text: MMS.fence.readSource(mountedBlock),
+        fragment: !!mountedBlock.closest('[data-streaming]:not([data-streaming="false"])') ||
+          Date.now() - (card.sourceChangedAt || 0) < MMS.CONFIG.STREAM_DEBOUNCE_MS
+      };
     }
 
     var disposed = false;
@@ -920,6 +916,8 @@
       state: state,
       displaySource: function (source) {
         if (source !== card.source) {
+          share.invalidate();
+          card.sourceChangedAt = Date.now();
           state.vertical = state.manualLayout = false;
           state.originalSize = null;
           state.hintApplied = false;
@@ -943,8 +941,10 @@
         return state.vertical ? alternate : source;
       },
       mount: function (block) {
+        mountedBlock = block;
         if (block && block.parentNode) block.parentNode.insertBefore(root, block);
       },
+      readShareSource: readShareSource,
       setSkeletonSize: setSkeletonSize,
       presize: presize,
       showSvg: showSvg,
@@ -954,6 +954,7 @@
         skeleton.removeAttribute('data-rendering');
         renderLabel.textContent = '排队中';
         setPhase('pending');
+        notifyControls('pending');
       },
       /** This card's own job just left the queue and started rendering. */
       showRendering: function () {
@@ -1030,6 +1031,7 @@
       dispose: function () {
         if (disposed) return;
         disposed = true;
+        share.dispose();
         notifyControls('dispose');
         controlListeners.length = 0;
         if (statusTimer) clearTimeout(statusTimer);

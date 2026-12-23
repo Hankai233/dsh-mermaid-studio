@@ -24,9 +24,12 @@
     var previousFocus = null;
     var stopCard = null;
     var ownerCard = null;
+    var share = null;
 
     function close() {
       if (!overlay) return;
+      share.dispose();
+      share = null;
       if (stopCard) {
         stopCard();
         stopCard = null;
@@ -53,6 +56,12 @@
     }
 
     function onKeyDown(event) {
+      if (event.isComposing) return;
+      if (event.key === 'Escape' && share && share.dismiss(true)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.key === 'Escape' && overlay && event.target === overlay.querySelector('.mms-float-scale')) {
         var input = event.target;
         input.value = Math.round((controller ? controller.state().s : 1) * 100) + '%';
@@ -67,10 +76,12 @@
         return;
       }
       if (event.key !== 'Tab' || !overlay) return;
-      var candidates = overlay.querySelectorAll('button,[tabindex="0"]');
+      var candidates = overlay.querySelectorAll('button,input,select,textarea,[tabindex="0"]');
       var focusables = [];
       for (var i = 0; i < candidates.length; i += 1) {
-        if (!candidates[i].hidden && !candidates[i].disabled) focusables.push(candidates[i]);
+        if (!candidates[i].hidden && !candidates[i].disabled &&
+            candidates[i].getAttribute('tabindex') !== '-1' &&
+            (!candidates[i].getClientRects || candidates[i].getClientRects().length)) focusables.push(candidates[i]);
       }
       if (!focusables.length) return;
       var first = focusables[0];
@@ -248,8 +259,10 @@
           close();
           return;
         }
-        if (reason === 'ready') refreshSvg(true);
-        else if (reason === 'colors') refreshSvg(false);
+        if (reason === 'ready' || reason === 'colors') {
+          refreshSvg(reason === 'ready');
+          share.refresh();
+        } else if (reason === 'pending') share.refresh();
       }
 
       function showScale(scale) {
@@ -293,29 +306,22 @@
         showScale(controller.state().s);
         scaleInput.value = '100%';
       }));
-      bar.appendChild(
-        control('download', '导出为 SVG 文件', function () {
-          var meta = { surface: 'fullscreen', key: card.getHash() };
-          if (!card.getSvg()) {
-            log.warn('export.skipped', '图表尚未渲染完成', meta);
-            return;
-          }
-          function onFailure(error) {
-            if (onExport) onExport('导出失败：' + ((error && error.message) || '未知错误'));
-          }
-          try {
-            var pending = exporter.exportVector(card.getSvg(), card.getHash());
-            if (pending && typeof pending.then === 'function') pending.then(function () {}, onFailure);
-          } catch (error) {
-            log.error('export.ui.error', '导出 SVG 时发生异常', meta, error);
-            onFailure(error);
-          }
-        })
-      );
+      var shareStatus = doc.createElement('div');
+      shareStatus.className = 'mms-status mms-share-status';
+      shareStatus.setAttribute('role', 'status');
+      share = MMS.createShare({
+        exporter: exporter, logger: log, root: shell, status: shareStatus,
+        getSvg: function () { return card.getSvg() ? stage.firstElementChild : null; },
+        getHash: function () { return card.getHash(); },
+        readSource: function () { return card.readShareSource ? card.readShareSource() : { text: '' }; }
+      });
+      if (share.imageButton) bar.appendChild(share.imageButton);
+      bar.appendChild(share.trigger);
       bar.appendChild(control('close', '退出全屏（Esc）', function () { close(); }));
 
       shell.appendChild(bar);
       shell.appendChild(viewport);
+      shell.appendChild(shareStatus);
       overlay.appendChild(shell);
       doc.body.appendChild(overlay);
 
@@ -332,6 +338,7 @@
 
       overlay.addEventListener('pointermove', wakeRow);
       syncControls();
+      share.refresh();
       stopCard = typeof card.subscribe === 'function' ? card.subscribe(onCardUpdate) : null;
       wakeRow();
       doc.addEventListener('keydown', onKeyDown, true);

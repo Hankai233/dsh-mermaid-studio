@@ -43,6 +43,7 @@ const CHUNKS = [
   'styles.js',
   'viewport.js',
   'export.js',
+  'share.js',
   'viewer.js',
   'card.js',
   'diag.js',
