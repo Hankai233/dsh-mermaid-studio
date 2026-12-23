@@ -150,6 +150,8 @@
   function createPerformanceLedger(now) {
     var samples = { subscriptions: [], engines: [] };
     var counts = { waiting: 0, ready: 0, offscreen: 0, cancelled: 0, failed: 0 };
+    var frames = { intervals: [], interactions: [], over100: 0, over250: 0, max: 0 };
+    var interactionStarts = [];
     function append(list, sample) {
       list.push(sample);
       if (list.length > 256) list.shift();
@@ -166,9 +168,51 @@
       sample.finishedAt = now();
       append(samples.subscriptions, sample);
     }
+    function attachFrames(win) {
+      if (!win.requestAnimationFrame) return function () {};
+      var doc = win.document;
+      var id = null;
+      var last;
+      function tick(at) {
+        if (doc.hidden) return reset();
+        if (last !== undefined) {
+          var gap = at - last;
+          append(frames.intervals, gap);
+          if (gap > 100) frames.over100 += 1;
+          if (gap > 250) frames.over250 += 1;
+          frames.max = Math.max(frames.max, gap);
+        }
+        last = at;
+        var observedAt = now();
+        interactionStarts.forEach(function (start) {
+          append(frames.interactions, Math.max(0, observedAt - start));
+        });
+        interactionStarts.length = 0;
+        id = win.requestAnimationFrame(tick);
+      }
+      function reset() {
+        if (id !== null) win.cancelAnimationFrame(id);
+        id = null;
+        last = undefined;
+        interactionStarts.length = 0;
+        if (!doc.hidden) id = win.requestAnimationFrame(tick);
+      }
+      doc.addEventListener('visibilitychange', reset);
+      reset();
+      return function () {
+        if (id !== null) win.cancelAnimationFrame(id);
+        interactionStarts.length = 0;
+        doc.removeEventListener('visibilitychange', reset);
+      };
+    }
     return {
       samples: samples,
       counts: counts,
+      frames: frames,
+      attachFrames: attachFrames,
+      interaction: function (timestamp) {
+        if (typeof timestamp === 'number' && Number.isFinite(timestamp)) append(interactionStarts, timestamp);
+      },
       now: now,
       begin: begin,
       finish: finish,

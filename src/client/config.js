@@ -168,6 +168,9 @@
       pngEnabled: present && injected.pngEnabled === true,
       imageClipboardEnabled: present && injected.imageClipboardEnabled === true,
       performanceDiagnostics: present && injected.performanceDiagnostics === true,
+      visibilityScheduling: present && injected.visibilityScheduling === true,
+      costObservation: present && (typeof injected.costObservation === 'boolean'
+        ? injected.costObservation : injected.performanceDiagnostics === true),
       source: source,
       /** 1 when neither the host channel nor a stored override was found. */
       missing: source === 'default' ? 1 : 0

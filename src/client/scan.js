@@ -46,6 +46,7 @@
     var mounts = new Map();
     var mountFrame = null;
     var perf = app.stats.performance;
+    var scheduler = app.scheduler;
 
     function finishTiming(record, outcome) {
       if (!perf || !record.timing) return;
@@ -74,12 +75,18 @@
     function scheduleMount(record, run) {
       if (!g.requestAnimationFrame) return run();
       mounts.set(record, run);
-      if (mountFrame === null) mountFrame = g.requestAnimationFrame(flushMount);
+      requestMount();
+    }
+
+    function requestMount() {
+      if (mounts.size && mountFrame === null && !(scheduler && scheduler.paused())) {
+        mountFrame = g.requestAnimationFrame(flushMount);
+      }
     }
 
     function flushMount() {
       mountFrame = null;
-      if (disposed || !mounts.size) return;
+      if (disposed || !mounts.size || (scheduler && scheduler.paused())) return;
       var record = mounts.keys().next().value;
       var run = mounts.get(record);
       mounts.delete(record);
@@ -92,7 +99,7 @@
       } catch (error) {
         app.stats.error('mount: ' + error.message);
       } finally {
-        if (mounts.size && mountFrame === null) mountFrame = g.requestAnimationFrame(flushMount);
+        requestMount();
       }
     }
 
@@ -107,6 +114,7 @@
         record.job = null;
         job.superseded = true;
         if (job.flight) job.flight.detach(job);
+        if (scheduler && job.background) job.onDrop();
       }
     }
 
@@ -129,31 +137,55 @@
     /** Last time the host mutated the conversation; used to keep prerender out of streaming. */
     var lastDomActivity = 0;
 
+    function viewportChanged(entries) {
+      for (var i = 0; i < entries.length; i += 1) {
+        var entry = entries[i];
+        var record = cardStates.get(entry.target);
+        if (!record) continue;
+        var wasVisible = record.visible;
+        record.visible = !!entry.isIntersecting;
+        if (scheduler) {
+          if (record.visible && record.visibleSince === null) record.visibleSince = entry.time;
+          if (!record.visible) record.visibleSince = null;
+        }
+        if (perf && record.visible && !wasVisible && record.needsDecide && !record.timing) {
+          record.timing = perf.begin(entry.time);
+        }
+        if (record.visible) clearTimeout(record.releaseTimer);
+        if (wasVisible && !record.visible) leaveViewport(record);
+        if (record.visible && (record.needsDecide || (record.card.state.phase === 'pending' && !record.job))) {
+          scheduleRender(record, 'visible');
+        } else if (scheduler && record.visible && record.job && record.job.background) {
+          // The speculative cache read already missed for this exact key.
+          enqueue(record, record.key, app.theme(), false);
+        }
+      }
+      if (scheduler && !doc.hidden) {
+        scheduler.recheck(false);
+        requestMount();
+        app.queue.requestWake();
+      }
+    }
+
     if (typeof g.IntersectionObserver === 'function' && MMS.CONFIG.LAZY_RENDER) {
-      io = new g.IntersectionObserver(
-        function (entries) {
-          for (var i = 0; i < entries.length; i += 1) {
-            var entry = entries[i];
-            var record = cardStates.get(entry.target);
-            if (!record) continue;
-            // `visible` tracks the *current* viewport state. It used to be
-            // latched to true forever after the first intersection, so a theme
-            // flip could not tell an on-screen card from one scrolled past
-            // hours ago and re-rendered the whole conversation.
-            var wasVisible = record.visible;
-            record.visible = !!entry.isIntersecting;
-            if (perf && record.visible && !wasVisible && record.needsDecide) {
-              record.timing = perf.begin(entry.time);
-            }
-            clearTimeout(record.releaseTimer);
-            if (wasVisible && !record.visible) leaveViewport(record);
-            if (record.visible && (record.needsDecide || (record.card && record.card.state.phase === 'pending' && !record.job))) {
-              scheduleRender(record, 'visible');
-            }
-          }
-        },
-        { rootMargin: '200px 0px' }
-      );
+      io = new g.IntersectionObserver(viewportChanged, { rootMargin: scheduler ? '0px' : '200px 0px' });
+    }
+
+    function refreshVisibility() {
+      cancelBackground();
+      if (!io) { scheduler.recheck(false); requestMount(); return; }
+      var observed = 0;
+      if (!doc.hidden) io.takeRecords();
+      roots.forEach(function (root) {
+        root.cards.forEach(function (record) {
+          if (doc.hidden) { record.visibleSince = null; return; }
+          if (!record.block.isConnected || record.fence.overLong) return;
+          io.unobserve(record.card.el);
+          io.observe(record.card.el);
+          observed += 1;
+        });
+      });
+      if (!observed && !doc.hidden) { scheduler.recheck(false); requestMount(); }
     }
 
     var blockStates = new WeakMap();
@@ -175,7 +207,7 @@
       : null;
     var offActivity = app.onActivity
       ? app.onActivity(function () {
-          cancelBackground();
+          cancelBackground(!!scheduler);
         })
       : null;
 
@@ -449,6 +481,7 @@
       blockRecord.card.displaySource(fence.source);
       if (changed) {
         blockRecord.changedAt = Date.now();
+        if (scheduler) blockRecord.revisionAt = scheduler.now();
         blockRecord.key = '';
       }
       blockRecord.dirty = false;
@@ -500,6 +533,8 @@
         /** Source whose SVG the card currently displays; null until injected. */
         shownSource: null,
         visible: !io,
+        visibleSince: scheduler && !io ? scheduler.now() : null,
+        revisionAt: scheduler ? scheduler.now() : 0,
         dirty: false,
         needsDecide: true,
         decideSeq: 0,
@@ -616,7 +651,7 @@
       return blockRecord.shownSource === blockRecord.source;
     }
 
-    function decide(blockRecord) {
+    function decide(blockRecord, manual) {
       if (disposed || !blockRecord.block.isConnected) return;
       clearTimer(blockRecord);
       var card = blockRecord.card;
@@ -672,12 +707,12 @@
                 blockRecord.shownSource = blockRecord.source;
                 markMounted(blockRecord, timing);
               } else {
-                enqueue(blockRecord, key, theme);
+                enqueue(blockRecord, key, theme, manual);
               }
             });
             return;
           }
-          enqueue(blockRecord, key, theme);
+          enqueue(blockRecord, key, theme, manual);
         })
         .catch(function (error) {
           if (disposed || key !== blockRecord.key || !blockRecord.block.isConnected) return;
@@ -686,17 +721,18 @@
           if (blockRecord.timing) blockRecord.timing.cacheEndAt = perf.now();
           app.stats.error('cache get: ' + error.message);
           logEvent(app, 'error', 'cache.read.error', '读取渲染缓存失败，改为重新渲染', { key: key }, error);
-          enqueue(blockRecord, key, theme);
+          enqueue(blockRecord, key, theme, manual);
         });
     }
 
-    function enqueue(blockRecord, key, theme) {
+    function enqueue(blockRecord, key, theme, manual) {
       var current = blockRecord.job;
       // Idempotent per card: a live job for the same key is already the render
       // this call would ask for (whether foreground or a prerender under way).
       if (current && !current.superseded && !current.dropped) {
-        if (current.key === key) return;
-        invalidate(blockRecord);
+        if (current.key === key) {
+          if (!scheduler || !current.background) return;
+        } else invalidate(blockRecord);
       }
       if (!blockRecord.visible) {
         blockRecord.needsDecide = true;
@@ -704,7 +740,7 @@
       }
       // Foreground work cancels queued background work: nothing the user is
       // looking at may wait behind a diagram nobody has scrolled to yet.
-      if (app.queue.dropBackground) app.queue.dropBackground();
+      if (!scheduler && app.queue.dropBackground) app.queue.dropBackground();
       var job = {
         uid: uid('j'),
         key: key,
@@ -712,6 +748,7 @@
         theme: theme,
         renderId: app.nextRenderId(blockRecord.uid),
         fontFamily: app.fontFamily(blockRecord.block),
+        manual: !!manual,
         superseded: false,
         // "排队中" until the queue hands this job the slot. With pacing between
         // renders there is now a wait the reader can actually see, so the two
@@ -733,7 +770,10 @@
       };
       job.record = blockRecord;
       job.onDrop = function () {
-        if (blockRecord.job === job) blockRecord.job = null;
+        if (blockRecord.job !== job) return;
+        blockRecord.job = null;
+        finishTiming(blockRecord, 'cancelled');
+        blockRecord.needsDecide = true;
       };
       blockRecord.job = job;
       blockRecord.uid = job.uid;
@@ -745,19 +785,44 @@
         }
         flight.members.add(job);
         job.flight = flight;
+        if (flight.background) {
+          flight.background = false;
+          var background = flight.members.values().next().value;
+          flight.detach(background);
+          background.onDrop();
+        }
+        if (scheduler) app.queue.requestWake();
+        if (scheduler && manual && flight.timer != null) {
+          clearTimeout(flight.timer);
+          submitFlight(flight);
+          return;
+        }
+        if (flight.started && !flight.ready) job.onStart();
         if (flight.ready) mountResult(flight, job);
         return;
       }
+      if (scheduler && app.queue.dropBackground) app.queue.dropBackground();
+      flight = createFlight(job);
+      // Debounce the shared miss, not each subscriber. Warm hits skip this wait.
+      var remaining = io && !(scheduler && manual)
+        ? MMS.CONFIG.STREAM_DEBOUNCE_MS - (Date.now() - (blockRecord.changedAt || blockRecord.createdAt)) : 0;
+      if (remaining > 0) flight.timer = setTimeout(function () { submitFlight(flight); }, remaining);
+      else submitFlight(flight);
+    }
+
+    function createFlight(job) {
       // The queue owns the transport. Cards own independent subscriptions.
       var members = new Set([job]);
-      flight = Object.assign({}, job, {
+      var key = job.key;
+      var flight = Object.assign({}, job, {
         members: members,
         stale: function () {
           for (var member of members) if (!member.stale()) return false;
           return true;
         },
         onStart: function () {
-          members.forEach(function (member) { if (!member.stale()) member.onStart(); });
+          flight.started = true;
+          members.forEach(function (member) { if (member.onStart && !member.stale()) member.onStart(); });
         },
         detach: function (member) {
           members.delete(member);
@@ -773,23 +838,41 @@
           members.clear();
         }
       });
-      job.flight = flight;
-      flights.set(key, flight);
-      // Debounce the shared miss, not each subscriber. Warm hits skip this wait.
-      function submit() {
-        if (disposed || flight.stale()) return flight.onDrop();
-        if (perf) flight.members.forEach(function (member) {
-          if (member.record.timing && member.record.timing.queuedAt === undefined) {
-            member.record.timing.queuedAt = perf.now();
+      if (scheduler) flight.priority = function (manualOnly) {
+        var rank = null;
+        members.forEach(function (member) {
+          if (member.background || (manualOnly && !member.manual) || member.stale()) return;
+          var record = member.record;
+          var rect = record.card.el.getBoundingClientRect();
+          var height = g.innerHeight;
+          if (!member.manual && (rect.bottom < 0 || rect.top > height)) return;
+          var distance = Math.abs((rect.top + rect.bottom - height) / 2);
+          var since = Math.max(record.visibleSince === null ? record.revisionAt : record.visibleSince, record.revisionAt);
+          if (!rank) rank = { manual: member.manual, distance: distance, since: since };
+          else {
+            rank.manual = rank.manual || member.manual;
+            rank.distance = Math.min(rank.distance, distance);
+            rank.since = Math.min(rank.since, since);
           }
         });
+        return rank;
+      };
+      job.flight = flight;
+      flights.set(key, flight);
+      return flight;
+    }
+
+    function submitFlight(flight) {
+      flight.timer = null;
+      if (disposed || flight.stale()) return flight.onDrop();
+      if (perf) flight.members.forEach(function (member) {
+        if (member.record.timing && member.record.timing.queuedAt === undefined) member.record.timing.queuedAt = perf.now();
+      });
+      if (!flight.background) {
         app.stats.renderCount += 1;
         app.stats.publish();
-        flight.handle = app.queue.push(flight);
       }
-      var remaining = io ? MMS.CONFIG.STREAM_DEBOUNCE_MS - (Date.now() - (blockRecord.changedAt || blockRecord.createdAt)) : 0;
-      if (remaining > 0) flight.timer = setTimeout(submit, remaining);
-      else submit();
+      flight.handle = app.queue.push(flight);
     }
 
     // ── controlled offscreen prerender ─────────────────────────────────────
@@ -832,6 +915,7 @@
     var bgAttempted = new Map();
 
     function prerenderEnabled() {
+      if (scheduler && scheduler.paused()) return false;
       if (disposed || !MMS.CONFIG.PRERENDER) return false;
       if (!app.config.cacheEnabled) return false;
       if (doc.hidden) return false;
@@ -876,13 +960,13 @@
       }
     }
 
-    function cancelBackground() {
+    function cancelBackground(keepQueued) {
       if (bgTimer !== null) {
         if (typeof g.cancelIdleCallback === 'function') g.cancelIdleCallback(bgTimer);
         else clearTimeout(bgTimer);
         bgTimer = null;
       }
-      if (app.queue.dropBackground) {
+      if (!keepQueued && app.queue.dropBackground) {
         var dropped = app.queue.dropBackground();
         if (dropped && app.stats) app.stats.note('prerenderCancelled', dropped);
       }
@@ -914,7 +998,8 @@
           if (blockRecord.job || blockRecord.timer || blockRecord.dirty) return;
           if (!blockRecord.card || blockRecord.card.state.phase !== 'pending') return;
           if (!blockRecord.source || blockRecord.source.length > MMS.CONFIG.PRERENDER_MAX_CHARS) return;
-          if (blockRecord.changedAt && Date.now() - blockRecord.changedAt < MMS.CONFIG.PRERENDER_STABLE_MS) return;
+          var stableAt = blockRecord.changedAt || (scheduler && blockRecord.createdAt);
+          if (stableAt && Date.now() - stableAt < MMS.CONFIG.PRERENDER_STABLE_MS) return;
           if (blockRecord.fence && blockRecord.fence.overLong) return;
           if (!blockRecord.key) {
             blockRecord.key = blockRecord.card.key = keyFor(blockRecord.card.displaySource(blockRecord.source), blockRecord.block);
@@ -957,7 +1042,8 @@
         if (bgInflight === job.uid) bgInflight = null;
       };
       if (app.stats) app.stats.note('prerenderScheduled');
-      app.queue.push(job);
+      if (scheduler) submitFlight(createFlight(job));
+      else app.queue.push(job);
     }
 
     /**
@@ -1058,6 +1144,14 @@
     function onOutcome(outcome) {
       var flight = outcome.job;
       if (!flight || !flight.members) return deliver(outcome);
+      if (flight.background) {
+        var background = flight.members.values().next().value;
+        if (background) {
+          flight.detach(background);
+          deliver(Object.assign({}, outcome, { job: background, uid: background.uid }));
+        }
+        return;
+      }
       if (outcome.type === 'ready') {
         // Keep the result joinable until the last queued mount completes.
         flight.ready = outcome;
@@ -1144,7 +1238,7 @@
           renderId: outcome.renderId,
           scopeHash: app.scopeHash()
         });
-        if (background && !target.visible) {
+        if (background && (!target.visible || (scheduler && doc.hidden))) {
           // Validate the detached SVG. Do not mount or fit it offscreen.
           try {
             app.sanitizer.sanitize(outcome.svg, outcome.renderId);
@@ -1254,6 +1348,8 @@
         record.cards.forEach(function (blockRecord) {
           if (!blockRecord.block.isConnected) return;
           invalidate(blockRecord);
+          finishTiming(blockRecord, 'cancelled');
+          if (scheduler) blockRecord.revisionAt = scheduler.now();
           // Only what the reader can currently see is re-rendered now. Cards
           // scrolled far away keep their old figure and are brought up to date
           // when they re-enter the viewport (IO sets visible and schedules a
@@ -1337,6 +1433,7 @@
 
     return {
       rerenderAll: rerenderAll,
+      refreshVisibility: refreshVisibility,
       /** QA: force a prerender attempt past the quiet gate. */
       schedulePrerender: schedulePrerender,
       prerenderState: function () {
@@ -1347,7 +1444,7 @@
           attempted: bgAttempted.size
         };
       },
-      rerenderCard: function (card) {
+      rerenderCard: function (card, manual) {
         var hit = null;
         roots.forEach(function (record) {
           record.cards.forEach(function (blockRecord) {
@@ -1356,7 +1453,8 @@
         });
         if (!hit) return false;
         invalidate(hit);
-        decide(hit);
+        finishTiming(hit, 'cancelled');
+        decide(hit, manual);
         return true;
       },
       dispose: disposeAll,

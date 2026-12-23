@@ -131,6 +131,7 @@
     var stats = options && options.stats;
     var log = (options && options.logger) || MMS.noopLogger || NOOP_LOGGER;
     var mermaid = null;
+    var measuredTypes = new Set();
     var version = 'unknown';
     var seq = 0;
 
@@ -185,13 +186,18 @@
       try {
         if (usesFlowchartFont(job.source)) fontFamily = FLOWCHART_FONT;
         engine.initialize(baseConfig(job.theme, fontFamily));
+        var type = job.estimate && job.estimate.type;
+        var layoutCold = type && (!measuredTypes.has(type) || type === 'other');
+        var layoutAt = type ? g.performance.now() : 0;
         return Promise.resolve(engine.render(renderId, job.source)).then(
           function (result) {
+            var layoutMs = type ? g.performance.now() - layoutAt : undefined;
             cleanupTemp(renderId);
             if (!result || typeof result.svg !== 'string' || !result.svg) {
               throw new Error('mermaid returned no svg');
             }
-            return { svg: result.svg, renderId: renderId, version: version };
+            if (type && mermaid === engine) measuredTypes.add(type);
+            return { svg: result.svg, renderId: renderId, version: version, layoutMs: layoutMs, layoutCold: layoutCold };
           },
           function (error) {
             cleanupTemp(renderId);
@@ -207,6 +213,7 @@
     /** Drop the engine so the next render builds a new one (isolation escape). */
     function reset() {
       mermaid = null;
+      measuredTypes.clear();
       return instance();
     }
 

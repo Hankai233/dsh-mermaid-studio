@@ -52,6 +52,7 @@ function makeCardFactory(created) {
   return function createCard(app, options) {
     const el = {
       isConnected: true,
+      getBoundingClientRect: () => ({ top: 20, bottom: 80, height: 60 }),
       attrs: {},
       nextElementSibling: null,
       setAttribute: function (name, value) {
@@ -79,6 +80,7 @@ function makeCardFactory(created) {
         calls.showPending += 1;
         state.phase = 'pending';
       },
+      showRendering: function () {},
       showError: function (message) {
         calls.showError += 1;
         state.phase = 'error';
@@ -108,7 +110,7 @@ function makeCardFactory(created) {
 }
 
 async function boot(options) {
-  const sandbox = { console, TextEncoder, setTimeout, clearTimeout, Date, Math, JSON, Promise };
+  const sandbox = { console, TextEncoder, setTimeout, clearTimeout, Date, Math, JSON, Promise, innerHeight: 600 };
   sandbox.globalThis = sandbox;
   const context = vm.createContext(sandbox);
   for (const name of ['config.js', 'key.js', 'scan.js']) {
@@ -153,7 +155,7 @@ async function boot(options) {
     // Observing but never intersecting: every card stays offscreen, which is
     // exactly the state prerender is allowed to work on.
     sandbox.IntersectionObserver = function IntersectionObserver(cb) {
-      sandbox.intersect = (card, visible) => cb([{ target: card.el, isIntersecting: visible }]);
+      sandbox.intersect = (card, visible) => cb([{ target: card.el, isIntersecting: visible, time: performance.now() }]);
       this.observe = function () {};
       this.unobserve = function () {};
       this.disconnect = function () {};
@@ -211,7 +213,9 @@ async function boot(options) {
     pushes: [],
     push: function (job) {
       queue.pushes.push(job);
+      return { cancel() {} };
     },
+    requestWake() {},
     dropBackground: function () {
       return 0;
     },
@@ -292,6 +296,33 @@ test('bgAttempted is bounded: 450 distinct keys never grow the set past the cap'
   assert.ok(BG_CAP < 450, 'the scenario really produced more distinct keys than the cap');
   assert.deepEqual(env.errors, [], 'no internal error was recorded');
   assert.deepEqual(env.idleErrors, [], 'no idle callback threw');
+});
+
+test('an offscreen flight is promoted in place and survives loss of one matching card', async t => {
+  const diagram = 'graph TD\n开始 --> 结束';
+  const env = await boot({ sources: [diagram, diagram], lazy: true, prerender: true });
+  env.MMS.CONFIG.PRERENDER_STABLE_MS = 0;
+  env.app.scheduler = { now: () => performance.now(), paused: () => false, recheck() {} };
+  const scanner = env.MMS.startScanner(env.app);
+  t.after(() => scanner.dispose());
+  assert.ok(await waitFor(() => scanner.cardCount() === 2));
+  env.doc.hidden = false;
+  env.activity.on = true;
+
+  const flight = await nextAttempt(env, scanner);
+  assert.ok(flight?.background);
+  const [first, second] = env.created.map(entry => entry.card);
+  env.sandbox.intersect(first, true);
+  env.sandbox.intersect(second, true);
+  assert.ok(await waitFor(() => flight.members.size === 2));
+  assert.equal(flight.background, false);
+  assert.equal(env.queue.pushes.length, 1);
+  assert.equal(scanner.prerenderState().inflight, null);
+  env.sandbox.intersect(first, false);
+  assert.equal(flight.members.size, 1);
+  scanner.outcomeHandler({ type: 'ready', job: flight, key: flight.key, svg: '<svg/>', renderId: 'test' });
+  assert.equal(first.calls.showSvg, 0);
+  assert.equal(second.calls.showSvg, 1);
 });
 
 test('the same cache key is never prerendered twice in one session', async (t) => {

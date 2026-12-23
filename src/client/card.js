@@ -560,7 +560,7 @@
         w: size ? size.w : 0,
         h: size ? size.h : 0
       });
-      switchLayout(target);
+      switchLayout(target, true);
       return true;
     }
     function toggleColors() {
@@ -586,11 +586,11 @@
       colorButton.title = state.colorsOn ? '关闭自动配色，恢复原图颜色' : '按节点含义和流程结构配色，保留手写样式';
       colorButton.setAttribute('aria-label', colorButton.title);
     }
-    function switchLayout(vertical) {
+    function switchLayout(vertical, manual) {
       state.vertical = vertical;
       layoutButton.disabled = true;
       notifyControls('controls');
-      app.retry(card);
+      app.retry(card, manual);
     }
     function considerLayout(width, content) {
       state.lastWidth = width;
@@ -611,7 +611,7 @@
             w: size.w,
             h: size.h
           });
-          switchLayout(vertical);
+          switchLayout(vertical, false);
         }
       });
     }
@@ -865,7 +865,7 @@
         requestAnimationFrame(function () {
           if (!disposed && card.source === failedSource) {
             flash('纵排失败，恢复原图');
-            app.retry(card);
+            app.retry(card, false);
           }
         });
         return;

@@ -19,8 +19,14 @@
     var log = MMS.createLogger(ctx, { name: PACKAGE_ID });
     var stats = MMS.createStats();
     stats.setConfig(config);
+    var now = function () { return g.performance.now(); };
+    var scheduler = config.visibilityScheduling ? MMS.createVisibilityScheduler(now, function () {
+      return !!g.document.hidden;
+    }, function () { return lastActivity + MMS.CONFIG.PRERENDER_QUIET_MS; }) : null;
+    var cost = config.costObservation ? MMS.createCostObserver(now) : null;
+    if (cost) stats.costSamples = cost.samples;
     if (config.performanceDiagnostics) {
-      stats.performance = MMS.createPerformanceLedger(function () { return g.performance.now(); });
+      stats.performance = MMS.createPerformanceLedger(now);
     }
     if (config.missing) {
       stats.configMissing = 1;
@@ -49,8 +55,11 @@
 
     var queue = MMS.createQueue({
       renderer: renderer, stats: stats, logger: log, onOutcome: dispatch,
-      startDelay: function () {
-        return MMS.CONFIG.RENDER_INPUT_QUIET_MS - (Date.now() - lastActivity);
+      select: scheduler && scheduler.select,
+      paused: scheduler && scheduler.paused,
+      cost: cost,
+      startDelay: scheduler ? null : function () {
+        return MMS.CONFIG.RENDER_INPUT_QUIET_MS - (now() - lastActivity);
       }
     });
     var cache = MMS.createCache({ stats: stats, config: config, logger: log });
@@ -63,7 +72,7 @@
      * capture-phase, so observing a scroll costs nothing measurable — a gate that
      * adds jank to the gesture it is trying to protect is worse than no gate.
      */
-    var lastActivity = Date.now();
+    var lastActivity = now();
     /** False until the user has scrolled/typed once: a page nobody touched is not idle, it is unread. */
     var sawActivity = false;
     var quietTimer = null;
@@ -71,7 +80,7 @@
     var quietHandlers = [];
 
     function fireActivity() {
-      lastActivity = Date.now();
+      lastActivity = now();
       sawActivity = true;
       for (var i = 0; i < activityHandlers.length; i += 1) {
         try {
@@ -105,10 +114,8 @@
 
     /**
      * Long-task ledger. The observer cannot say whose task it was, but every mermaid
-     * render has a recorded [start, end] window on the queue, so a task whose
-     * `startTime` falls inside one is attributed to us and everything else to the
-     * host. Without that split, "the plugin janks" and "the app janks" are the
-     * same number.
+   * render has a recorded [start, end] window on the queue. Report overlap
+   * as correlation because the browser does not identify the responsible plugin.
      */
     var longTasks = null;
     if (typeof g.PerformanceObserver === 'function' && typeof g.PerformanceLongTaskTiming !== 'undefined') {
@@ -122,7 +129,7 @@
             for (var w = windows.length - 1; w >= 0; w -= 1) {
               var win = windows[w];
               var end = win.end || entry.startTime + entry.duration;
-              if (entry.startTime >= win.start && entry.startTime <= end + 1) {
+              if (entry.startTime + entry.duration >= win.start && entry.startTime <= end) {
                 during = true;
                 break;
               }
@@ -260,12 +267,13 @@
       exporter: exporter,
       renderer: renderer,
       queue: queue,
+      scheduler: scheduler,
       cache: cache,
       sizes: sizes,
       negative: negative,
       /** Milliseconds since the last observed scroll/input. */
       activityAge: function () {
-        return Date.now() - lastActivity;
+        return now() - lastActivity;
       },
       /** Whether any gesture was observed at all. */
       hasActivity: function () {
@@ -292,9 +300,9 @@
         queue.reset();
         if (scanner) scanner.rerenderAll();
       },
-      retry: function (card) {
+      retry: function (card, manual) {
         negative.delete(card.key);
-        if (scanner && scanner.rerenderCard) scanner.rerenderCard(card);
+        if (scanner && scanner.rerenderCard) scanner.rerenderCard(card, manual !== false);
       },
       isBreakerOpen: function () {
         return queue.isBreakerOpen();
@@ -341,10 +349,57 @@
     var unmountStyles = null;
 
     var ACTIVITY_EVENTS = ['scroll', 'wheel', 'keydown', 'pointerdown', 'touchstart'];
-    var activityListener = function () {
+    if (scheduler || stats.performance) ACTIVITY_EVENTS.push('input', 'compositionstart', 'compositionend');
+    var scrollTargets = new Set();
+    var scrollFrame = null;
+    var stopFrames = null;
+
+    function sampleScroll() {
+      scrollFrame = null;
+      scheduler.sampleScroll(scrollTargets);
+      scrollTargets.clear();
+      // IO callbacks from this frame supply the new visibility snapshot. A
+      // task hop also lets it settle when no threshold was crossed.
+      queue.requestWake();
+    }
+
+    function visibilityChanged() {
+      if (scrollFrame !== null) g.cancelAnimationFrame(scrollFrame);
+      scrollFrame = null;
+      scrollTargets.clear();
+      scheduler.recheck(!g.document.hidden);
+      if (g.document.hidden) scheduler.input('blur');
+      if (scanner) scanner.refreshVisibility();
+      queue.requestWake();
+    }
+
+    var activityListener = function (event) {
+      var type = event.type;
+      if (scheduler && (type === 'wheel' || type === 'scroll')) {
+        if (type === 'scroll') {
+          var target = event.target === g.document || event.target === g
+            ? g.document.scrollingElement : event.target;
+          if (target && target.isConnected) scrollTargets.add(target);
+        }
+        scheduler.scrollPending();
+        if (scrollFrame === null) scrollFrame = g.requestAnimationFrame(sampleScroll);
+      } else if (scheduler && /^(?:input|keydown|compositionstart|compositionend)$/.test(type)) {
+        scheduler.input(type);
+      }
+      if (stats.performance && !g.document.hidden && (type === 'scroll' || type === 'input')) {
+        stats.performance.interaction(event.timeStamp);
+      }
+      if (!scheduler && /^(?:input|compositionstart|compositionend)$/.test(type)) return;
       fireActivity();
+      if (scheduler && type === 'compositionend') queue.requestWake();
     };
     var activityAttached = false;
+
+    function onWindowBlur(event) {
+      if (event.target !== g) return;
+      scheduler.input('blur');
+      queue.requestWake();
+    }
 
     function attachActivity() {
       if (activityAttached || !g.addEventListener) return;
@@ -352,6 +407,11 @@
       for (var i = 0; i < ACTIVITY_EVENTS.length; i += 1) {
         g.addEventListener(ACTIVITY_EVENTS[i], activityListener, { passive: true, capture: true });
       }
+      if (scheduler) {
+        g.document.addEventListener('visibilitychange', visibilityChanged);
+        g.addEventListener('blur', onWindowBlur);
+      }
+      if (stats.performance) stopFrames = stats.performance.attachFrames(g);
     }
 
     function detachActivity() {
@@ -364,6 +424,13 @@
       for (var i = 0; i < ACTIVITY_EVENTS.length; i += 1) {
         g.removeEventListener(ACTIVITY_EVENTS[i], activityListener, { passive: true, capture: true });
       }
+      if (scheduler) {
+        g.document.removeEventListener('visibilitychange', visibilityChanged);
+        g.removeEventListener('blur', onWindowBlur);
+        if (scrollFrame !== null) g.cancelAnimationFrame(scrollFrame);
+        scrollTargets.clear();
+      }
+      if (stopFrames) stopFrames();
       activityHandlers.length = 0;
       quietHandlers.length = 0;
     }

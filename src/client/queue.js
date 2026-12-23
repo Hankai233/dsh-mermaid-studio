@@ -30,6 +30,8 @@
     var log = options.logger || MMS.noopLogger || NOOP_LOGGER;
     var timeoutMs = options.timeoutMs || MMS.CONFIG.RENDER_TIMEOUT_MS;
     var onOutcome = options.onOutcome || function () {};
+    var select = options.select;
+    var cost = options.cost;
 
     var pending = [];
     var running = null;
@@ -39,6 +41,7 @@
     /** When the last render settled; pump() waits `cooldownMs` after it. */
     var lastEndedAt = -Infinity;
     var pumpTimer = null;
+    var pumpAt = Infinity;
     var cooldownMs = options.cooldownMs === undefined ? MMS.CONFIG.RENDER_COOLDOWN_MS : options.cooldownMs;
     /** How long the last render blocked the main thread; the gap scales with it. */
     var lastDurationMs = 0;
@@ -166,6 +169,12 @@
       var timer;
       var abandonTimer;
 
+      function recordEngine(at, kind, payload) {
+        if (stats && stats.performance) stats.performance.engine(job.queuedAt, startedAt, at, kind, !!job.background);
+        if (cost && !timedOut) cost.observe(job.estimate, kind, payload && payload.layoutMs,
+          payload && payload.layoutCold, job.startedInBackground);
+      }
+
       function finish(kind, payload) {
         if (settled) return;
         settled = true;
@@ -175,9 +184,7 @@
         running = null;
         var engineEndedAt = now();
         lastDurationMs = engineEndedAt - startedAt;
-        if (stats && stats.performance) {
-          stats.performance.engine(job.queuedAt, startedAt, engineEndedAt, kind, !!job.background);
-        }
+        recordEngine(engineEndedAt, timedOut ? 'timeout' : kind, payload);
         if (kind === 'ready') {
           noteSuccess();
           // The one place a render duration is measured: after the promise
@@ -198,7 +205,6 @@
             ms: Math.round(lastDurationMs)
           });
         }
-        if (kind === 'ready') noteSuccess();
         try {
           onOutcome({
             type: kind,
@@ -240,8 +246,10 @@
         // the p95 of the session's render cost. closeWindow() takes the newest
         // open window and is a no-op once none is open, so the normal path
         // (finish() closed it, settled is true, we return above) is untouched.
-        closeWindow(now());
         lastEndedAt = now();
+        closeWindow(lastEndedAt);
+        recordEngine(lastEndedAt, 'timeout');
+        lastDurationMs = lastEndedAt - startedAt;
         pump();
       }
 
@@ -254,6 +262,7 @@
           running = null;
           closeWindow(now());
           lastEndedAt = now();
+          recordEngine(lastEndedAt, timedOut ? 'timeout' : 'cancelled');
           lastDurationMs = 0;
         }
       };
@@ -261,6 +270,8 @@
 
       var promise;
       try {
+        job.startedInBackground = !!job.background;
+        if (cost) job.estimate = cost.estimateCost(source, job.key, renderer.getVersion());
         promise = renderer.render(job);
       } catch (error) {
         promise = Promise.reject(error);
@@ -269,6 +280,7 @@
       timer = setTimeout(function () {
         if (settled) return;
         timedOut = true;
+        if (cost) cost.observe(job.estimate, 'timeout', undefined, false, job.startedInBackground);
         if (stats) stats.note('timeoutCount');
         log.warn('render.timeout', 'Mermaid 渲染超时', {
           uid: job.uid,
@@ -338,12 +350,27 @@
      * one. One pending timer at a time: `push()` calls pump() on every new job,
      * and re-arming here would keep pushing the start further out.
      */
-    function deferPump(delay) {
-      if (pumpTimer !== null) return;
+    function cancelPump() {
+      if (pumpTimer !== null) clearTimeout(pumpTimer);
+      pumpTimer = null;
+      pumpAt = Infinity;
+    }
+
+    function deferPump(at) {
+      if (at === pumpAt) return;
+      cancelPump();
+      if (!Number.isFinite(at)) return;
+      pumpAt = at;
       pumpTimer = setTimeout(function () {
         pumpTimer = null;
+        pumpAt = Infinity;
         pump();
-      }, delay);
+      }, Math.max(0, Math.ceil(at - now())));
+    }
+
+    function requestWake() {
+      if ((options.paused && options.paused()) || !pending.length) cancelPump();
+      else if (!running && pumpAt > now()) deferPump(now());
     }
 
     /**
@@ -365,30 +392,39 @@
         settlePending();
         return;
       }
-      if (running || pending.length === 0) return;
+      if (running || pending.length === 0 || (options.paused && options.paused())) { cancelPump(); return; }
       // The cooldown. Renders cannot run in parallel (mermaid.initialize is
       // global), but they also must not run back to back: see
       // RENDER_COOLDOWN_MS. The delay applies only *between* jobs, so a single
       // diagram still starts the moment it is asked for.
-      var wait = lastEndedAt + cooldownFor(lastDurationMs) - now();
-      if (wait > 0) {
-        deferPump(wait);
+      var at = now();
+      var earliest = lastEndedAt + cooldownFor(lastDurationMs);
+      if (earliest > at) {
+        deferPump(earliest);
         return;
       }
       // Input can resume after enqueue, including during a previous render.
       var delay = options.startDelay ? options.startDelay() : 0;
       if (delay > 0) {
-        deferPump(delay);
+        deferPump(at + delay);
         return;
       }
-      var job = pending.shift();
-      if (job && job.stale && job.stale()) {
-        job.dropped = true;
-        notifyDropped(job);
-        pump();
+      var dropped = pending.filter(function (job) { return job.stale && job.stale(); });
+      for (var i = 0; i < dropped.length; i += 1) {
+        var stale = dropped[i];
+        pending.splice(pending.indexOf(stale), 1);
+        stale.dropped = true;
+        notifyDropped(stale);
+      }
+      if (!pending.length) { cancelPump(); return; }
+      var choice = select ? select(pending, at) : { job: pending[0] };
+      if (!choice.job) {
+        deferPump(choice.wakeAt);
         return;
       }
-      if (job) start(job);
+      cancelPump();
+      pending.splice(pending.indexOf(choice.job), 1);
+      start(choice.job);
     }
 
     function notifyDropped(job) {
@@ -427,11 +463,16 @@
       } else if (job) {
         pending.push(job);
       }
-      pump();
+      if (select) requestWake();
+      else pump();
       return {
         cancel: function () {
           var at = pending.indexOf(job);
-          if (at >= 0) pending.splice(at, 1);
+          if (at >= 0) {
+            pending.splice(at, 1);
+            if (!pending.length) cancelPump();
+            else if (select) requestWake();
+          }
         }
       };
     }
@@ -445,6 +486,7 @@
         else kept.push(pending[i]);
       }
       pending = kept;
+      if (!pending.length) cancelPump();
       // A dropped job will never emit an outcome. Its owner (the prerender
       // state machine) has to be told, or it keeps waiting forever for a job
       // that no longer exists.
@@ -457,6 +499,7 @@
 
     function clear() {
       pending = [];
+      cancelPump();
     }
 
     /** Manual recovery: new engine, breaker closed, queue drained. */
@@ -469,10 +512,7 @@
         abandoned[i].dropped = true;
         notifyDropped(abandoned[i]);
       }
-      if (pumpTimer !== null) {
-        clearTimeout(pumpTimer);
-        pumpTimer = null;
-      }
+      cancelPump();
       lastEndedAt = -Infinity;
       if (stats) stats.queueBreaker = 0;
       // A hung render still owns the slot until its abandon timer fires; a
@@ -501,10 +541,7 @@
         abandoned[i].dropped = true;
         notifyDropped(abandoned[i]);
       }
-      if (pumpTimer !== null) {
-        clearTimeout(pumpTimer);
-        pumpTimer = null;
-      }
+      cancelPump();
       if (activeControl) {
         var control = activeControl;
         activeControl = null;
@@ -519,6 +556,7 @@
       reset: reset,
       dispose: dispose,
       dropBackground: dropBackground,
+      requestWake: requestWake,
       isBreakerOpen: function () {
         return breakerOpen;
       },

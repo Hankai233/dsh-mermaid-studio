@@ -32,6 +32,8 @@ const CHUNKS = [
   'config.js',
   'logger.js',
   'stats.js',
+  'cost.js',
+  'scheduling.js',
   'sizes.js',
   'fence.js',
   'key.js',
