@@ -75,7 +75,7 @@ The plugin ships as a two-half bundle: the host half only carries configuration,
 
 ## Deployment
 
-Requires DSH `>= 0.2.1-rc.2`. Works in the desktop app and the web UI.
+The plugin runs in the DSH desktop app and web UI. The manifest accepts DSH `0.2.1-rc.2` through `0.4.0-alpha.1`. For the 0.4 alpha, use a build that includes this compatibility update.
 
 ### Install by package name in DSH
 
