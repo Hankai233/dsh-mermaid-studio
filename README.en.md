@@ -75,7 +75,7 @@ The plugin ships as a two-half bundle: the host half only carries configuration,
 
 ## Deployment
 
-The plugin runs in the DSH desktop app and web UI. The manifest accepts DSH `0.2.1-rc.2` through `0.4.0-alpha.1`. For the 0.4 alpha, use a build that includes this compatibility update.
+The plugin runs in the DSH desktop app and web UI. Mermaid Studio 0.4.2 accepts DSH `0.2.1-rc.2` through `0.4.0-alpha.1`. The 0.4 alpha was verified with the official web host.
 
 ### Install by package name in DSH
 
