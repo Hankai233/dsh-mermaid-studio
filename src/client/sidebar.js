@@ -78,6 +78,7 @@
             edited = null;
             editorMount.hidden = true;
             directoryMount.hidden = false;
+            directory.restore(card);
           } });
         }
 

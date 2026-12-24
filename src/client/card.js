@@ -91,6 +91,9 @@
   }
 
   var ICONS = {
+    fitWidth: ['M2 3v10M14 3v10M4 8h8M6 6 4 8l2 2M10 6l2 2-2 2'],
+    fitPage: ['M2 2l4 4M2 6h4V2M14 2l-4 4M14 6h-4V2M2 14l4-4M2 10h4v4M14 14l-4-4M14 10h-4v4'],
+    more: ['M3 8h.1M8 8h.1M13 8h.1'],
     zoomIn: ['M8 3.2v9.6', 'M3.2 8h9.6'],
     zoomOut: ['M3.2 8h9.6'],
     search: ['M11.4 7a4.4 4.4 0 1 1-8.8 0 4.4 4.4 0 0 1 8.8 0Z', 'M10.2 10.2 13.5 13.5'],
@@ -104,8 +107,6 @@
     minimap: ['M2 3h12v10H2z', 'M4.4 5.4h3.4v5.2H4.4z M10 5.5h1.6m-1.6 2.5h1.6m-1.6 2.5h1.6'],
     previous: ['M10 3.8 5.8 8l4.2 4.2'],
     next: ['M6 3.8 10.2 8 6 12.2'],
-    // circular arrow with the arrowhead on the gap: reads as "back to the start"
-    reset: ['M5.24 4.71A4.3 4.3 0 1 0 10.76 4.71', 'M11.11 6.68L10.76 4.71 12.76 4.71'],
     source: ['M6 4.2L2.4 8l3.6 3.8', 'M10 4.2L13.6 8l-3.6 3.8'],
     download: ['M8 2.9v6.8', 'M5.1 6.9L8 9.8l2.9-2.9', 'M3.3 11.4v1.7c0 .5.4.9.9.9h7.6c.5 0 .9-.4.9-.9v-1.7'],
     copyImage: ['M5 5h8.5v8.5H5z M10.5 2.5h-8v8', 'M6.5 11l2-2 1.5 1.5 1-1 2.5 2.5'],
@@ -634,8 +635,11 @@
     var zoomOutButton = iconButton(icon(ICONS.zoomOut), '缩小', function () {
       controller.zoomBy(1 / 1.25);
     });
-    var resetZoomButton = iconButton(icon(ICONS.reset), '重置缩放（回到适应宽度）', function () {
+    var resetZoomButton = iconButton(icon(ICONS.fitWidth), '适应宽度', function () {
       controller.fitWidth();
+    });
+    [zoomInButton, zoomOutButton, resetZoomButton].forEach(function (button) {
+      button.classList.add('mms-zoom');
     });
     var viewButton = iconButton(icon(ICONS.source), '显示源代码', function () {
       setView(state.view === 'diagram' ? 'code' : 'diagram');
@@ -646,24 +650,47 @@
       exporter: app.exporter, logger: app.logger, root: root, status: shareStatus,
       getSvg: function () { return card.getSvg(); },
       getHash: keyNow,
-      readSource: readShareSource,
-      actions: [
-        { label: '编辑副本', enabled: function () { return !!readShareSource().text; },
-          run: function () { app.openEditor(card); } },
-        { label: '本对话图表', run: function () { app.openDirectory(card); } }
-      ]
+      readSource: readShareSource
+    });
+    var copyButton = textButton('复制原始源码', '复制原始源码', share.copySource);
+    var sourceLabelTimer;
+    function updateSourceLabel() {
+      clearTimeout(sourceLabelTimer);
+      if (state.view !== 'code') return;
+      var fragment = readShareSource().fragment;
+      var label = fragment ? '复制当前片段' : '复制原始源码';
+      copyButton.textContent = copyButton.title = label;
+      copyButton.setAttribute('aria-label', label);
+      var remaining = MMS.CONFIG.STREAM_DEBOUNCE_MS - (Date.now() - (card.sourceChangedAt || 0));
+      if (fragment && remaining > 0) sourceLabelTimer = setTimeout(updateSourceLabel, remaining);
+    }
+    copyButton.classList.add('mms-source-copy');
+    var editButton = iconButton(icon(ICONS.edit), '编辑副本', function () { app.openEditor(card); });
+    var more = MMS.createShare({
+      root: root, status: shareStatus, exporter: {}, menuTitle: '更多',
+      actions: function () {
+        var actions = [{ label: '本对话图表', run: function () { app.openDirectory(card); } }];
+        if (state.view === 'code') return actions;
+        return actions.concat(MMS.toolbarActions([layoutButton, colorButton, zoomOutButton,
+          zoomInButton, resetZoomButton], controller));
+      }
     });
     var fullscreenButton = iconButton(icon(ICONS.expand), '全屏查看', function () {
       app.openViewer(card);
     });
 
-    floatBar.appendChild(zoomInButton);
+    floatBar.insertBefore(viewButton, layoutButton);
+    floatBar.appendChild(copyButton);
     floatBar.appendChild(zoomOutButton);
+    floatBar.appendChild(zoomInButton);
     floatBar.appendChild(resetZoomButton);
-    floatBar.appendChild(viewButton);
+    floatBar.appendChild(editButton);
     if (share.imageButton) floatBar.appendChild(share.imageButton);
     floatBar.appendChild(share.trigger);
+    floatBar.appendChild(more.trigger);
     floatBar.appendChild(fullscreenButton);
+    var toolbar = MMS.observeToolbar(root, floatBar, more, { colors: colorButton, layout: layoutButton,
+      zoom: [zoomOutButton, zoomInButton, resetZoomButton], image: share.imageButton });
 
     var status = el('div', 'mms-status');
     status.setAttribute('aria-live', 'polite');
@@ -692,6 +719,7 @@
       if (relations) relations.dispose();
       relations = svg && MMS.diagram.bind({
         svg: svg, viewport: viewport, status: relationStatus, locked: lockedNode,
+        doubleClick: function () { return config.doubleClick; },
         enabled: function () { return config.highlight !== false; },
         onLock: function (id) { lockedNode = id; },
         focus: function (node) { controller.focusRect(controller.contentRect(node.el), 24, 0); }
@@ -716,8 +744,15 @@
 
     function setView(view) {
       share.dismiss(false);
+      more.dismiss(false);
       state.view = view === 'code' ? 'code' : 'diagram';
       root.setAttribute('data-view', state.view);
+      var code = state.view === 'code';
+      copyButton.hidden = !code;
+      updateSourceLabel();
+      share.trigger.hidden = fullscreenButton.hidden = code;
+      if (share.imageButton) share.imageButton.hidden = code;
+      toolbar.refresh();
       viewButton.setAttribute('aria-pressed', state.view === 'code' ? 'true' : 'false');
       var viewTitle = state.view === 'code' ? '显示图表' : '显示源代码';
       viewButton.title = viewTitle;
@@ -740,6 +775,8 @@
       resetZoomButton.disabled = unavailable;
       fullscreenButton.disabled = unavailable;
       share.refresh();
+      updateSourceLabel();
+      toolbar.refresh();
     }
 
     function setSkeletonSize(width, height) {
@@ -1039,6 +1076,7 @@
           originalSyntax = null;
           autoRepairSource = null;
           card.sourceChangedAt = Date.now();
+          updateSourceLabel();
           lockedNode = null;
           if (relations) relations.unlock();
           state.vertical = state.manualLayout = false;
@@ -1176,6 +1214,9 @@
         disposed = true;
         resetRepair();
         bindRelations(null);
+        clearTimeout(sourceLabelTimer);
+        toolbar.dispose();
+        more.dispose();
         share.dispose();
         notifyControls('dispose');
         controlListeners.length = 0;

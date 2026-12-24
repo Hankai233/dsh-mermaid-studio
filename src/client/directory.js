@@ -46,10 +46,11 @@
       var prior = doc.activeElement;
       var panel = node('aside', 'mms-directory' + (mount ? ' mms-directory-docked' : ''));
       panel.setAttribute('role', 'region');
-      panel.setAttribute('aria-label', '当前页面图表');
+      panel.setAttribute('aria-label', '本对话图表');
       panel.setAttribute('data-mms-directory', '');
       var head = node('header');
       var title = node('strong');
+      title.setAttribute('role', 'status');
       var search = node('input');
       search.type = 'search';
       search.placeholder = '筛选图表标题';
@@ -66,6 +67,12 @@
       detail.setAttribute('role', 'status');
       var frame = 0, jumpFrame = 0, revealTimer, highlighted = null, selected = null, page = 0;
       var events = new AbortController();
+      var clear = btn('清除筛选', function () {
+        search.value = filter.value = '';
+        errors.checked = false;
+        resetFilter();
+        search.focus();
+      });
       var previous = btn('上一页', function () { page -= 1; redraw(); });
       var next = btn('下一页', function () { page += 1; redraw(); });
       var number = node('span');
@@ -140,7 +147,7 @@
         if (!valid()) { close(false); return; }
         var entries = list();
         var seen = visible(entries);
-        title.textContent = '当前页面图表 · 已发现 ' + entries.length + ' 张';
+        var heading = '本对话图表 · 已加载 ' + entries.length + ' 张';
         var currentType = filter.value;
         filter.replaceChildren(new Option('所有类型', ''));
         Array.from(new Set(entries.map(function (entry) { return entry.type; }))).sort().forEach(function (type) {
@@ -152,6 +159,8 @@
           return (!errors.checked || entry.card.state.phase === 'error') &&
             (!filter.value || entry.type === filter.value) && MMS.diagram.normalize(entry.title).includes(query);
         });
+        if (query || errors.checked || filter.value) heading += ' · 匹配 ' + matches.length + ' / ' + entries.length;
+        if (title.textContent !== heading) title.textContent = heading;
         var focused = rows.contains(doc.activeElement) ? doc.activeElement.__mmsDirectoryCard : null;
         var focusedEdit = focused && doc.activeElement.classList.contains('mms-directory-edit');
         var pages = Math.max(1, Math.ceil(matches.length / PAGE));
@@ -182,7 +191,11 @@
           rows.append(row);
           if (card === focused) (focusedEdit && edit ? edit : button).focus({ preventScroll: true });
         });
-        if (!matches.length) rows.append(node('li', '', '没有匹配的图表'));
+        if (!matches.length) {
+          var empty = node('li', '', '没有匹配的图表');
+          if (query || errors.checked || filter.value) empty.append(clear);
+          rows.append(empty);
+        }
         navigation.hidden = pages === 1;
         previous.disabled = page === 0;
         next.disabled = page === pages - 1;
@@ -241,12 +254,18 @@
           sibling.querySelector('button')?.focus();
         }
       });
-      active = { close: close };
+      active = { close: close, restore: function (card) {
+        var edit = Array.from(rows.querySelectorAll('.mms-directory-edit')).find(function (button) {
+          return button.__mmsDirectoryCard === card;
+        });
+        (edit || search).focus({ preventScroll: true });
+      } };
       redraw();
       if (!mount) search.focus();
     }
 
-    return { open: open, close: function () { if (active) active.close(false); } };
+    return { open: open, close: function () { if (active) active.close(false); },
+      restore: function (card) { if (active) active.restore(card); } };
   }
 
   function node(tag, className, text) {
@@ -257,4 +276,5 @@
   }
 
   MMS.createDirectory = createDirectory;
+  MMS.directory = { titleOf: titleOf };
 })(globalThis);

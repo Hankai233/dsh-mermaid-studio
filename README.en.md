@@ -18,7 +18,7 @@ English | [中文](README.md)
 - **Fence detection**: claims `mermaid` and `mmd`. The host labels those fences with its generic "code block" text and the plugin still recognises them; fences with a real language name (`python`, `ts`) are never claimed.
 - **Rendering**: mermaid 11.17.2 is bundled, no network. Renders run one at a time with a 15 s timeout and a breaker after two consecutive timeouts, so one bad diagram cannot hold up the rest.
 - **Cache**: memory plus IndexedDB. A hit is injected directly with no flash, and survives reloads and restarts.
-- **Gestures**: Ctrl/⌘ + wheel zooms around the pointer, drag pans, double-click toggles between fit and 1:1.
+- **Gestures**: Use Ctrl/⌘ + wheel on a card or scroll in fullscreen to zoom around the pointer. Drag to pan and double-click to toggle between fit and 1:1. With the canvas focused, + and − zoom by a factor of 1.25. Press 0 to fit the width on a card or the whole diagram in fullscreen. Choose **更多** to return to 100%.
 - **Layout**: Cards fit the diagram height, capped at 70% of the viewport with vertical scrolling past that, and keep controls above the canvas. Wide, simple LR flowcharts switch to vertical automatically. Use the toolbar button to switch between vertical (`切换纵排`) and horizontal (`恢复横排`); the source stays intact. Both the card and the fullscreen view have the switch, and they share one state.
 - **Automatic colors**: Flowcharts use English and Chinese labels, connections and groups to select light or dark theme colors. Authored styles take priority. The `自动配色` button toggles colors for the current diagram, and the same switch appears in fullscreen.
 - **Fullscreen**: a CSS overlay, not the system F11. It fills the entire window below the host title bar, with no outer backdrop, border or rounded corners, and the canvas refits and re-centres as the window resizes. Esc closes it and focus returns to the trigger; the zoom percentage is editable. The floating toolbar also switches layout and automatic colors and keeps zoom, export and exit controls. See below for the controls and their states.
@@ -29,7 +29,7 @@ English | [中文](README.md)
 
 ### Find and edit diagrams in the right sidebar
 
-1. Open a DSH conversation, expand the right sidebar, and select **本对话图表** on the start page. You can also open the directory from a diagram’s export menu.
+1. Open a DSH conversation, expand the right sidebar, and select **本对话图表** on the start page. You can also open the directory from a diagram’s **更多** menu or select the pencil in the toolbar to edit a copy.
 2. Filter mounted diagrams by title, type, or error status. Select a title to jump to its message or the pencil icon to edit a copy in the same sidebar.
 3. Switch between editing and preview, then copy the draft, download it as `.mmd`, or export the current preview. The original message stays intact. Save the draft before closing the sidebar tab.
 
@@ -75,7 +75,7 @@ The plugin ships as a two-half bundle: the host half only carries configuration,
 
 ## Deployment
 
-The plugin runs in the DSH desktop app and web UI. Mermaid Studio 0.4.2 accepts DSH `0.2.1-rc.2` through `0.4.0-alpha.1`. The 0.4 alpha was verified with the official web host.
+The plugin runs in the DSH desktop app and web UI. Mermaid Studio 0.4.3 accepts DSH `0.2.1-rc.2` through `0.4.0-alpha.1`. The 0.4 alpha was verified with the official web host.
 
 ### Install by package name in DSH
 
@@ -117,7 +117,7 @@ Work in this order and confirm each step before moving on:
    call plugin_manager install_bundle with target set to that directory.
 4. If dsh-mermaid-smooth is still enabled, disable it first.
 5. Restart DSH as prompted, then send a mermaid fence and confirm a diagram card
-   appears with zoom, reset, source, export and fullscreen controls above it.
+   appears with zoom, fit width, source, edit, export and fullscreen controls above it.
 6. Report: the absolute paths you changed, the sha256 of the build output, and
    what you actually saw in step 5.
 

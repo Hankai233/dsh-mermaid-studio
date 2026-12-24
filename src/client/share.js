@@ -13,11 +13,32 @@
     'html-labels': '此图使用 HTML 标签，请下载 SVG 以保留文字'
   };
 
+  // Release focus and input immediately. Only the visual layer survives the close.
+  MMS.fadeOut = function (element, duration, remove) {
+    var media = g.matchMedia('(prefers-reduced-motion: reduce)');
+    if (media.matches) { remove(); return null; }
+    var animation = element.animate([{ opacity: g.getComputedStyle(element).opacity }, { opacity: 0 }],
+      { duration: duration, easing: 'cubic-bezier(.4,0,1,1)' });
+    // A background Electron window can suspend animation frames.
+    var timer = setTimeout(finish, duration + 50);
+    function finish() {
+      clearTimeout(timer);
+      media.removeEventListener('change', finish);
+      animation.onfinish = null;
+      animation.cancel();
+      remove();
+    }
+    media.addEventListener('change', finish);
+    animation.onfinish = finish;
+    return finish;
+  };
+
   function createShare(options) {
     var doc = g.document;
     var exporter = options.exporter;
     var log = options.logger || MMS.noopLogger;
     var popup;
+    var leaving;
     var mode;
     var task;
     var confirmTimer;
@@ -29,7 +50,8 @@
     var canCopyImage = !!(exporter.canCopyImage && exporter.canCopyImage());
     var imageButton = canCopyImage ? iconButton('copyImage', '复制图片', copyImage) : null;
     if (imageButton) imageButton.classList.add('mms-share-image');
-    var trigger = iconButton('download', '导出与复制', function () {
+    var title = options.menuTitle || (options.exportOnly ? '导出' : '导出与复制');
+    var trigger = iconButton(options.menuTitle ? 'more' : 'download', title, function () {
       if (mode === 'menu') dismiss(true);
       else openMenu(false);
     });
@@ -77,11 +99,11 @@
       statusTimer = setTimeout(function () {
         status.removeAttribute('data-on');
         status.textContent = '';
-      }, 3500);
+      }, 2000);
     }
 
     function restoreFocus() {
-      var target = opener === imageButton && imageButton.getClientRects().length ? imageButton : trigger;
+      var target = opener && opener.getClientRects().length ? opener : trigger;
       if (target.isConnected) target.focus();
     }
 
@@ -91,12 +113,13 @@
     }
 
     function onEscape(event) {
-      if (event.isComposing || event.key !== 'Escape' || !dismiss(true)) return;
+      if (event.isComposing || event.keyCode === 229 || event.key !== 'Escape' || !dismiss(true)) return;
       event.preventDefault();
       event.stopPropagation();
     }
 
     function dismiss(focus) {
+      if (leaving) leaving();
       if (!popup && !task) return false;
       revision += 1;
       if (task) task.abort();
@@ -108,8 +131,14 @@
         doc.removeEventListener('keydown', onEscape, true);
         g.removeEventListener('resize', reposition);
         doc.removeEventListener('scroll', reposition, true);
-        if (popup.hidePopover) popup.hidePopover();
-        popup.remove();
+        var old = popup;
+        old.inert = true;
+        old.removeAttribute('role');
+        old.style.pointerEvents = 'none';
+        old.classList.remove('mms-share-panel');
+        old.classList.add('mms-share-leaving');
+        if (disposed || !old.animate) old.remove();
+        else leaving = MMS.fadeOut(old, 80, function () { old.remove(); leaving = null; });
         popup = null;
       }
       mode = null;
@@ -120,7 +149,7 @@
 
     function reposition() {
       if (!popup || !popup.showPopover) return;
-      var bounds = (opener || trigger).getBoundingClientRect();
+      var bounds = (opener && opener.getClientRects().length ? opener : trigger).getBoundingClientRect();
       var left = Math.max(8, Math.min(bounds.right - popup.offsetWidth, g.innerWidth - popup.offsetWidth - 8));
       var top = bounds.bottom + 5;
       if (top + popup.offsetHeight > g.innerHeight - 8 && bounds.top > popup.offsetHeight + 8) {
@@ -131,6 +160,7 @@
     }
 
     function panel(kind, role, label, anchor) {
+      if (leaving) leaving();
       if (closeActivePopup) closeActivePopup(false);
       closeActivePopup = dismiss;
       revision += 1;
@@ -151,7 +181,7 @@
 
     function openMenu(last) {
       if (task) return;
-      var menu = panel('menu', 'menu', '导出与复制');
+      var menu = panel('menu', 'menu', title);
       var menuItems = [];
       function item(label, enabled, action) {
         var entry = button(label, action);
@@ -163,28 +193,36 @@
         if (enabled) menuItems.push(entry);
         return entry;
       }
-      var svg = options.getSvg();
-      var pngFirst = exporter.pngEnabled && exporter.defaultFormat && exporter.defaultFormat() === 'png' &&
-        !exporter.pngUnavailableReason(svg);
-      if (!pngFirst) item('下载 SVG', !!svg, downloadSvg);
-      if (exporter.pngEnabled) {
-        var unavailable = exporter.pngUnavailableReason(svg);
-        var png = item('下载 PNG…', !unavailable, function () { openPngOptions(); });
-        if (pngFirst) item('下载 SVG', !!svg, downloadSvg);
-        var copy = item('复制图片', !unavailable && canCopyImage, function () { copyImage(); });
-        if (messages[unavailable]) {
-          png.title = copy.title = messages[unavailable];
-          menu.appendChild(node('p', 'mms-share-note', messages[unavailable]));
-        }
-      }
-      var source = options.readSource();
-      item(options.sourceLabel || (source.fragment ? '复制 Mermaid 源码（当前片段）' : '复制当前源码'), !!source.text, copySource);
-      (options.actions || []).forEach(function (action) {
-        item(action.label, !action.enabled || action.enabled(), function () {
+      var actions = typeof options.actions === 'function' ? options.actions() : options.actions || [];
+      actions.forEach(function (action) {
+        var entry = item(action.label, !action.enabled || action.enabled(), function () {
           dismiss(true);
           action.run();
         });
+        if (action.pressed) entry.setAttribute('aria-pressed', 'true');
       });
+      if (!options.menuTitle) {
+        var svg = options.getSvg();
+        var pngFirst = exporter.pngEnabled && exporter.defaultFormat && exporter.defaultFormat() === 'png' &&
+          !exporter.pngUnavailableReason(svg);
+        if (!pngFirst) item('下载 SVG', !!svg, downloadSvg);
+        if (!svg) menu.appendChild(node('p', 'mms-share-note', options.exportOnly
+          ? '请先更新预览并修正错误' : '图表尚未渲染完成'));
+        if (exporter.pngEnabled) {
+          var unavailable = exporter.pngUnavailableReason(svg);
+          var png = item('下载 PNG…', !unavailable, function () { openPngOptions(); });
+          if (pngFirst) item('下载 SVG', !!svg, downloadSvg);
+          var copy = item('复制图片', !unavailable && canCopyImage, function () { copyImage(); });
+          if (messages[unavailable]) {
+            png.title = copy.title = messages[unavailable];
+            menu.appendChild(node('p', 'mms-share-note', messages[unavailable]));
+          }
+        }
+        if (!options.exportOnly) {
+          var source = options.readSource();
+          item(source.fragment ? '复制当前片段' : '复制原始源码', !!source.text, copySource);
+        }
+      }
       menu.addEventListener('keydown', function (event) {
         if (event.isComposing) return;
         if (event.key === 'Tab') {
@@ -220,7 +258,7 @@
     }
 
     function showSource(text) {
-      var box = panel('source', 'dialog', '手动复制源码');
+      var box = panel('source', 'dialog', '手动复制源码', opener);
       box.appendChild(node('p', '', '无法访问剪贴板，请手动复制源码。'));
       var input = node('textarea');
       input.readOnly = true;
@@ -239,7 +277,8 @@
       });
     }
 
-    async function copySource() {
+    async function copySource(event) {
+      if (event && event.currentTarget && !popup) opener = event.currentTarget;
       var text = options.readSource().text;
       dismiss(true);
       if (!text) return;
@@ -248,7 +287,7 @@
       try {
         await g.navigator.clipboard.writeText(text);
         note('source', start, 'ok');
-        if (current === revision && !disposed && options.root.isConnected) flash('已复制源码');
+        if (current === revision && !disposed && options.root.isConnected) flash(options.copiedLabel || '已复制源码');
       } catch (error) {
         note('source', start, 'clipboard');
         if (current === revision && !disposed && options.root.isConnected) showSource(text);
@@ -452,6 +491,7 @@
     }
 
     return {
+      flash: flash,
       copySource: copySource,
       trigger: trigger,
       imageButton: imageButton,
@@ -476,6 +516,69 @@
       }
     };
   }
+
+  // Keep the original controls in place so their state and actions stay shared.
+  MMS.toolbarActions = function (buttons, controller) {
+    var actions = buttons.filter(function (button) {
+      return !button.hidden && button.classList.contains('mms-folded');
+    }).map(function (button) {
+      return {
+        label: button.title, pressed: button.getAttribute('aria-pressed') === 'true',
+        enabled: function () { return !button.disabled; },
+        run: function () { button.click(); }
+      };
+    });
+    actions.push({ label: '回到 100%', enabled: function () { return !buttons[2].disabled; },
+      run: function () { controller.reset100(); } });
+    return actions;
+  };
+
+  MMS.observeToolbar = function (root, bar, more, controls) {
+    var frame = 0;
+    var observer;
+    var groups = [[controls.image], [controls.colors], [controls.layout], controls.zoom];
+    var buttons = groups.flat().filter(Boolean);
+    function refresh() {
+      if (!root.clientWidth) return;
+      var width = root.clientWidth;
+      var size = parseFloat(g.getComputedStyle(more.trigger).width);
+      var available = width - (controls.fullscreen ? 48 : 24);
+      var total = 0;
+      var active = g.document.activeElement;
+      var widths = new Map();
+      Array.from(bar.children).forEach(function (button) {
+        if (button.hidden || button.classList.contains('mms-float-note')) return;
+        var amount = (button.tagName === 'INPUT' ? 64 : size) + 4;
+        widths.set(button, amount);
+        total += amount;
+      });
+      var folded = new Set();
+      groups.forEach(function (group) {
+        if (total <= available && (width >= 360 || group !== controls.zoom)) return;
+        group.forEach(function (button) {
+          if (!widths.has(button)) return;
+          folded.add(button);
+          total -= widths.get(button);
+        });
+      });
+      buttons.forEach(function (button) {
+        button.classList.toggle('mms-folded', folded.has(button));
+      });
+      if (folded.has(active)) more.trigger.focus();
+    }
+    if (g.ResizeObserver) {
+      observer = new g.ResizeObserver(function () {
+        if (!frame) frame = g.requestAnimationFrame(function () { frame = 0; refresh(); });
+      });
+      observer.observe(root);
+      observer.observe(bar);
+    }
+    refresh();
+    return { refresh: refresh, dispose: function () {
+      if (observer) observer.disconnect();
+      if (frame) g.cancelAnimationFrame(frame);
+    } };
+  };
 
   MMS.createShare = createShare;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

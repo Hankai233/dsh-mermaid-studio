@@ -94,6 +94,7 @@
     }
 
     function centerOn(x, y, scale, top) {
+      cancelPan();
       var view = viewSize();
       if (!view.w || !view.h || !Number.isFinite(x) || !Number.isFinite(y)) return;
       if (scale !== undefined) state.s = scale;
@@ -106,13 +107,47 @@
       apply();
     }
 
-    function focusRect(rect, padding, top, labelHeight) {
+    var panFrame = 0;
+    var reducedMotion = g.matchMedia && g.matchMedia('(prefers-reduced-motion: reduce)');
+    function cancelPan() {
+      if (panFrame) g.cancelAnimationFrame(panFrame);
+      panFrame = 0;
+    }
+
+    function focusRect(rect, padding, top, labelHeight, animate) {
+      cancelPan();
       if (!rect || !rect.w || !rect.h) return;
       var view = viewSize();
       var limit = Math.min((view.w - padding * 2) / rect.w, (view.h - top - padding * 2) / rect.h);
       var readable = labelHeight > 0 ? 14 / labelHeight : state.s;
       var scale = Math.min(clampScale(Math.max(state.s, readable)), Math.max(0.01, limit));
-      centerOn(rect.x + rect.w / 2, rect.y + rect.h / 2, scale, top);
+      var x = state.x + rect.x * state.s;
+      var y = state.y + rect.y * state.s;
+      if (scale === state.s && x >= padding && y >= top + padding &&
+          x + rect.w * scale <= view.w - padding && y + rect.h * scale <= view.h - padding) return;
+      var cx = rect.x + rect.w / 2;
+      var cy = rect.y + rect.h / 2;
+      var dx = view.w / 2 - cx * scale - state.x;
+      var dy = (view.h + top) / 2 - cy * scale - state.y;
+      if (!animate || !reducedMotion || reducedMotion.matches || scale !== state.s ||
+          Math.abs(dx) > view.w || Math.abs(dy) > view.h - top) {
+        centerOn(cx, cy, scale, top);
+        return;
+      }
+      var fromX = state.x;
+      var fromY = state.y;
+      var started = g.performance.now();
+      state.mode = 'custom';
+      promoteLayer();
+      function move(now) {
+        var t = reducedMotion.matches ? 1 : Math.max(0, Math.min(1, (now - started) / 140));
+        var progress = 1 - Math.pow(1 - t, 3);
+        state.x = fromX + dx * progress;
+        state.y = fromY + dy * progress;
+        write();
+        panFrame = t < 1 ? g.requestAnimationFrame(move) : 0;
+      }
+      panFrame = g.requestAnimationFrame(move);
     }
 
     function contentSize() {
@@ -245,6 +280,7 @@
     }
 
     function fit(mode) {
+      cancelPan();
       if (paused || !stage.firstElementChild) return false;
       var view = viewSize();
       var content = contentSize();
@@ -324,6 +360,7 @@
 
     /** Zoom around a point in viewport coordinates. */
     function zoomAt(px, py, factor) {
+      cancelPan();
       var next = clampScale(state.s * factor);
       if (next === state.s) return;
       promoteLayer();
@@ -350,6 +387,7 @@
     }
 
     function reset100() {
+      cancelPan();
       var view = viewSize();
       var content = contentSize();
       state.s = 1;
@@ -431,8 +469,10 @@
 
     function onPointerDown(event) {
       if (event.button !== 0) return;
+      cancelPan();
       // Without this, dragging over text starts a selection and the browser
       // keeps re-resolving it every frame — visible as jank on big diagrams.
+      if (viewport.focus) viewport.focus({ preventScroll: true });
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
       if (event.cancelable) event.preventDefault();
       try { viewport.setPointerCapture(event.pointerId); }
@@ -482,15 +522,17 @@
     }
 
     function onKeyDown(event) {
+      if (event.target !== viewport || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === '+' || event.key === '=') {
         event.preventDefault();
-        zoomCentered(1.2);
+        zoomCentered(1.25);
       } else if (event.key === '-') {
         event.preventDefault();
-        zoomCentered(1 / 1.2);
+        zoomCentered(1 / 1.25);
       } else if (event.key === '0') {
         event.preventDefault();
-        fitPage();
+        if (alwaysZoom) fitPage();
+        else fitWidth();
       }
     }
 
@@ -529,6 +571,7 @@
       contentRect: contentRect,
       centerOn: centerOn,
       focusRect: focusRect,
+      cancelPan: cancelPan,
       subscribeTransform: function (listener) {
         listeners.add(listener);
         return function () { listeners.delete(listener); };
@@ -562,6 +605,7 @@
       },
       dispose: function () {
         disposed = true;
+        cancelPan();
         listeners.clear();
         if (transformFrame) (g.cancelAnimationFrame || clearTimeout)(transformFrame);
         if (wheelFrame) {

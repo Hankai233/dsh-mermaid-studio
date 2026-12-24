@@ -181,23 +181,45 @@
     shell.append(status);
     var map = minimap(shell, controller, options.minimap);
     var binding, hits = [], current = -1, timer, composing = false;
+    var frame = 0, manualPan = false;
+    var events = new AbortController();
+    function position() {
+      if (panel.hidden) return;
+      panel.style.top = bar.offsetTop + bar.offsetHeight + 8 + 'px';
+      if (!manualPan && hits[current]) focus(hits[current]);
+    }
+    var observer = new ResizeObserver(function () {
+      if (!frame && !panel.hidden) frame = g.requestAnimationFrame(function () {
+        frame = 0;
+        position();
+      });
+    });
+    observer.observe(bar);
+    observer.observe(shell);
+    observer.observe(panel);
+    options.viewport.addEventListener('pointermove', function () {
+      if (options.viewport.hasAttribute('data-dragging')) manualPan = true;
+    }, { signal: events.signal });
+    shell.addEventListener('pointerdown', function (event) {
+      if (event.target.closest('.mms-minimap-surface')) manualPan = true;
+    }, { signal: events.signal });
 
-    function focus(item) {
+    function focus(item, animate) {
       var viewTop = options.viewport.getBoundingClientRect().top;
       var top = Math.max(0, bar.getBoundingClientRect().bottom - viewTop);
       if (!panel.hidden) top = Math.max(top, panel.getBoundingClientRect().bottom - viewTop);
       var label = item.labelElement && controller.contentRect(item.labelElement);
-      controller.focusRect(controller.contentRect(item.el), 24, top, label && label.h);
+      controller.focusRect(controller.contentRect(item.el), 24, top, label && label.h, animate);
     }
 
-    function select(move) {
+    function select(move, animate) {
       var item = hits[current] || null;
       binding.updateSearch(hits, item);
       previous.disabled = next.disabled = !hits.length;
       count.textContent = hits.length
         ? (current + 1) + ' / ' + hits.length + (item.id ? ' · ' + item.id : '')
         : MMS.diagram.normalize(input.value) ? '未找到节点' : '';
-      if (move && item) focus(item);
+      if (move && item && !manualPan) focus(item, animate);
     }
 
     function run(id) {
@@ -211,14 +233,17 @@
 
     function step(delta) {
       if (!hits.length || composing) return;
+      manualPan = false;
       current = (current + delta + hits.length) % hits.length;
-      select(true);
+      select(true, true);
     }
 
     function open() {
       if (!binding || !binding.graph.nodes.length) return false;
+      panel.inert = false;
       panel.hidden = false;
-      panel.style.top = Math.max(8, bar.offsetTop + bar.offsetHeight + 8) + 'px';
+      manualPan = false;
+      position();
       trigger.setAttribute('aria-expanded', 'true');
       input.focus();
       input.select();
@@ -229,6 +254,8 @@
     function close(focusTrigger) {
       if (panel.hidden) return false;
       clearTimeout(timer);
+      controller.cancelPan();
+      panel.inert = true;
       panel.hidden = true;
       trigger.setAttribute('aria-expanded', 'false');
       input.value = '';
@@ -242,6 +269,7 @@
     }
 
     function inputChanged() {
+      controller.cancelPan();
       clearTimeout(timer);
       if (composing) return;
       if (!input.value) run();
@@ -263,7 +291,7 @@
         if (binding) binding.dispose();
         MMS.diagram.clearMarks(svg);
         binding = MMS.diagram.bind({ svg: svg, viewport: options.viewport, status: status,
-          enabled: options.enabled, locked: options.getLock(), onLock: options.onLock, focus: focus, fullscreen: true });
+          enabled: options.enabled, doubleClick: options.doubleClick, locked: options.getLock(), onLock: options.onLock, focus: focus, fullscreen: true });
         trigger.hidden = !binding.graph.nodes.length;
         if (trigger.hidden) close(false);
         else run(id);
@@ -279,6 +307,9 @@
       refresh: function () { if (binding) binding.refresh(); map.refresh(); },
       dispose: function () {
         clearTimeout(timer);
+        events.abort();
+        observer.disconnect();
+        if (frame) g.cancelAnimationFrame(frame);
         if (binding) binding.dispose();
         map.dispose();
       }

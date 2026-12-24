@@ -103,7 +103,7 @@
   }
 
   var marks = ['mms-node-selected', 'mms-node-up', 'mms-node-down', 'mms-node-related',
-    'mms-node-match', 'mms-node-keyboard', 'mms-node-dim'];
+    'mms-node-match', 'mms-node-keyboard', 'mms-node-dim', 'mms-node-pressed'];
 
   function clearMarks(svg) {
     if (!svg || !svg.querySelectorAll) return;
@@ -184,7 +184,7 @@
           if (!flags.up && !flags.down) related += 1;
         });
         status.textContent = options.enabled()
-          ? item.label + ' · 上游 ' + up + ' · 下游 ' + downstream + ' · 相关 ' + related
+          ? (search ? '命中 · ' : locked ? '已锁定 · ' : '') + item.label + ' · 上游 ' + up + ' · 下游 ' + downstream + ' · 相关 ' + related
           : item.label;
       } else status.textContent = '';
     }
@@ -197,6 +197,7 @@
     }
 
     function cancelPointer() {
+      if (down && down.item) down.item.el.classList.remove('mms-node-pressed');
       down = null;
       clearTimeout(clickTimer);
       clearTimeout(hoverTimer);
@@ -220,22 +221,30 @@
       if (event.button !== 0) return;
       clearTimeout(hoverTimer);
       down = { x: event.clientX, y: event.clientY, item: itemAt(event.target), id: event.pointerId };
+      if (down.item && options.enabled()) down.item.el.classList.add('mms-node-pressed');
+    });
+    on(view, 'pointermove', function (event) {
+      if (down && down.id === event.pointerId && Math.hypot(down.x - event.clientX, down.y - event.clientY) >= 5) {
+        cancelPointer();
+      }
     });
     on(view, 'pointerup', function (event) {
       if (!down || down.id !== event.pointerId) return;
       var start = down;
+      if (start.item) start.item.el.classList.remove('mms-node-pressed');
       down = null;
       if (!options.enabled() || Math.hypot(start.x - event.clientX, start.y - event.clientY) >= 5 ||
           !view.contains(event.target) || view.hasAttribute('data-dragging')) return;
       clearTimeout(clickTimer);
-      clickTimer = setTimeout(function () { lock(start.item); }, 260);
+      if (options.doubleClick && options.doubleClick() === 'off') lock(start.item);
+      else clickTimer = setTimeout(function () { lock(start.item); }, 260);
     }, { capture: true });
     on(view, 'dblclick', cancelPointer);
     on(view, 'pointercancel', cancelPointer);
     on(view, 'wheel', cancelPointer, { passive: true });
     on(g, 'blur', cancelPointer);
     on(view, 'keydown', function (event) {
-      if (!options.enabled() || event.isComposing || event.target !== view ||
+      if (!options.enabled() || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.target !== view ||
           !['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Enter', 'Escape'].includes(event.key) ||
           !getGraph().nodes.length) return;
       var direction = ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 :

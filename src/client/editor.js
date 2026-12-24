@@ -8,7 +8,11 @@
     var active = null;
 
     function open(card, startText, dock) {
-      if (active) { active.focus(); return; }
+      if (active) {
+        if (active.card === card && active.source === startText) active.focus();
+        else active.requestClose(function () { open(card, startText, dock); });
+        return;
+      }
       var original = card.readShareSource().text;
       var base = startText === undefined ? original : startText;
       var overlay = node('div', 'mms-editor');
@@ -58,7 +62,9 @@
         getSvg: function () { return !ticket && lastGood === revision ? stage.firstElementChild : null; },
         getHash: function () { return null; },
         readSource: function () { return { text: input.value }; },
-        sourceLabel: '复制修改稿'
+        copiedLabel: '已复制修改稿',
+        exportOnly: true,
+        actions: [{ label: '下载 .mmd', run: download }]
       });
 
       function on(target, name, fn, extra) {
@@ -72,6 +78,11 @@
         return control;
       }
 
+      var more = MMS.createShare({
+        root: shell, status: shareStatus, exporter: {}, menuTitle: '更多',
+        actions: [{ label: '恢复初始稿', enabled: function () { return input.value !== base; },
+          run: function () { requestClose(null, true); } }]
+      });
       var live = node('input');
       live.type = 'checkbox';
       live.checked = true;
@@ -83,38 +94,52 @@
         body.dataset.tab = value;
         editTab.setAttribute('aria-pressed', String(value === 'edit'));
         previewTab.setAttribute('aria-pressed', String(value === 'preview'));
+        tools.dataset.tab = value;
       }
       tab('edit');
       tabs.append(editTab, previewTab);
-      header.append(node('strong', '', '编辑 Mermaid 副本'),
-        node('span', '', dock ? '修改仅保留在此标签页。' : '本地副本，原消息保持不变。关闭窗口会清除内存稿。'),
-        button(dock ? '返回图表' : '关闭', requestClose));
-      tools.append(liveLabel, button('立即预览', function () { render(true); }),
-        button('适应', function () { viewport.fitPage(); }),
-        button('恢复初始稿', function () {
-          if (input.value === base) return;
-          input.focus();
-          input.setSelectionRange(0, input.value.length);
-          if (!doc.execCommand('insertText', false, base) || input.value !== base) {
-            input.value = base;
-            changed();
-          }
-        }), button('复制修改稿', function () { share.copySource(); }),
-        button('下载 .mmd', download), share.trigger);
-      if (share.imageButton) tools.append(share.imageButton);
+      var modified = node('span', 'mms-editor-modified', '已修改');
+      modified.hidden = true;
+      var title = MMS.directory.titleOf(original, 1).title;
+      header.append(button(dock ? '返回图表' : '关闭', requestClose),
+        node('strong', '', title), modified, node('span', '', '修改仅保存在当前标签页，关闭后会丢失'));
+      var update = button('立即预览', function () { render(true); });
+      var fit = button('适应全图', function () { viewport.fitPage(); });
+      fit.classList.add('mms-editor-fit');
+      update.classList.add('mms-editor-update');
+      var copy = button('复制修改稿', share.copySource);
+      tools.append(liveLabel, update, fit, copy, share.trigger, more.trigger);
+      var jump = button('定位原文', function () {
+        tab('edit');
+        input.focus();
+        var offset = input.value.split('\n').slice(0, jump.line - 1).join('\n').length;
+        if (jump.line > 1) offset += 1;
+        input.setSelectionRange(offset, input.value.indexOf('\n', offset) < 0
+          ? input.value.length : input.value.indexOf('\n', offset));
+      });
+      jump.hidden = true;
+      var retry = button('重试', function () { render(true); });
+      retry.hidden = true;
+      var reset = button('重置渲染器', function () { app.resetRenderer(); render(true); });
+      reset.hidden = true;
+      var diagnostics = button('导出日志', function () {
+        try { app.exporter.exportLogs(); share.flash('已发起日志下载'); }
+        catch (error) { share.flash('日志导出失败，请重试'); }
+      });
+      diagnostics.hidden = true;
       status.textContent = '等待更新';
       body.append(input, separator, preview);
-      shell.append(header, sourceStatus, tools, tabs, status, body, shareStatus);
+      shell.append(header, sourceStatus, tabs, tools, status, jump, retry, reset, diagnostics, body, shareStatus);
       overlay.append(shell);
       (dock ? dock.mount : doc.body).append(overlay);
 
       function download() {
         try {
           app.exporter.downloadSource(input.value);
-          status.textContent = '已发起 .mmd 下载';
+          share.flash('已发起 .mmd 下载');
           return true;
         } catch (error) {
-          status.textContent = '下载失败，请重试';
+          share.flash('下载失败，请重试');
           return false;
         }
       }
@@ -126,29 +151,38 @@
       }
 
       function changed() {
+        modified.hidden = input.value === base;
         revision += 1;
+        lastGood = -1;
         cancel();
         share.invalidate();
         queueLive();
       }
 
+      function pending(message) {
+        jump.hidden = retry.hidden = reset.hidden = diagnostics.hidden = true;
+        var text = (stage.firstElementChild ? '上次成功预览 · ' : '') + message;
+        if (status.textContent !== text) status.textContent = text;
+      }
+
       function queueLive() {
         clearTimeout(timer);
-        if (composing) return;
+        if (composing) { pending('等待更新'); return; }
         if (app.isHeavyPreview(input.value)) {
           live.checked = false;
-          status.textContent = '图表较大，使用 Ctrl/⌘+Enter 预览';
+          tools.dataset.manual = 'true';
+          pending('图表较大，使用 Ctrl/⌘+Enter 预览');
         } else if (live.checked) {
-          status.textContent = '等待更新';
+          pending('等待更新');
           timer = setTimeout(function () { render(false); }, 500);
-        } else status.textContent = '等待手动预览（Ctrl/⌘+Enter）';
+        } else pending('等待手动预览（Ctrl/⌘+Enter）');
       }
 
       function render(manual) {
         if (composing || closed) return;
         cancel();
         var at = revision;
-        status.textContent = '预览排队中';
+        pending('预览排队中');
         ticket = app.preview(card, input.value, manual);
         share.invalidate();
         var current = ticket;
@@ -156,10 +190,14 @@
           if (closed || at !== revision || ticket !== current) return;
           ticket = null;
           if (!manual) slow = result.ms >= 500 ? slow + 1 : 0;
-          if (slow >= 2) live.checked = false;
+          if (slow >= 2) { live.checked = false; tools.dataset.manual = 'true'; }
           if (!result.svg) {
             lastGood = -1;
             var location = result.location;
+            jump.hidden = !(location && location.original);
+            if (!jump.hidden) jump.line = location.line;
+            retry.hidden = result.error !== '预览超时';
+            reset.hidden = diagnostics.hidden = !result.error.includes('重置渲染器');
             var detail = location ? (location.original ? '原文' : '渲染输入') + '第 ' + location.line + ' 行：' : '';
             status.textContent = detail + result.error + (stage.firstElementChild ? ' · 显示上次成功预览' : '');
             share.refresh();
@@ -186,12 +224,14 @@
         unsubscribe();
         unsubscribePreferences();
         share.dispose();
+        more.dispose();
         viewport.dispose();
         overlay.remove();
         if (!dock) doc.body.style.overflow = previousOverflow;
         else dock.onClose();
         if (restoreFocus === false) return;
         if (afterClose) { afterClose(); return; }
+        if (dock) return;
         if (previous && previous.isConnected) previous.focus();
         else if (!dock && card.el.isConnected) card.el.querySelector('.mms-float button')?.focus();
       }
@@ -201,16 +241,20 @@
         confirm = null;
         afterClose = null;
         shell.inert = false;
+        tab('edit');
         input.focus();
       }
 
-      function requestClose(next) {
-        afterClose = typeof next === 'function' ? next : null;
-        if (input.value === base) { close(); return; }
+      function requestClose(next, restore) {
         if (confirm) return;
+        afterClose = typeof next === 'function' ? next : null;
+        if (input.value === base) { if (!restore) close(); return; }
+        var restoring = !!restore;
+        share.dismiss(false);
+        more.dismiss(false);
         confirm = node('section', 'mms-editor-confirm');
         confirm.setAttribute('role', 'alertdialog');
-        confirm.setAttribute('aria-label', '保留修改稿');
+        confirm.setAttribute('aria-label', restoring ? '恢复初始稿' : '保留修改稿');
         var keep = button('继续编辑', continueEditing);
         var feedback = node('p');
         feedback.setAttribute('role', 'status');
@@ -222,8 +266,20 @@
           feedback.textContent = '下载请求已发起。确认保存后关闭。';
           save.textContent = '确认关闭';
         });
-        confirm.append(node('strong', '', '修改稿尚未保存'), feedback,
-          keep, save, button('放弃修改', close));
+        confirm.append(node('strong', '', restoring ? '恢复初始稿会丢失当前修改' : '修改仅保存在当前标签页，关闭后会丢失'),
+          feedback, keep);
+        if (restoring) {
+          confirm.append(button('确认恢复', function () {
+            continueEditing();
+            tab('edit');
+            input.focus();
+            input.select();
+            if (!doc.execCommand('insertText', false, base) || input.value !== base) {
+              input.value = base;
+              changed();
+            }
+          }));
+        } else confirm.append(save, button('放弃修改', close));
         shell.inert = true;
         overlay.append(confirm);
         keep.focus();
@@ -249,19 +305,23 @@
         event.preventDefault();
         resize(Number(separator.getAttribute('aria-valuenow')) + (event.key === 'ArrowLeft' ? -3 : 3));
       });
-      on(input, 'compositionstart', function () { composing = true; cancel(); });
+      on(input, 'compositionstart', function () { composing = true; changed(); });
       on(input, 'compositionend', function () { composing = false; changed(); });
       on(input, 'input', changed);
-      on(live, 'change', function () { if (!live.checked) cancel(); queueLive(); });
+      on(live, 'change', function () {
+        if (!live.checked) cancel();
+        tools.dataset.manual = String(!live.checked);
+        queueLive();
+      });
       if (!dock) on(doc, 'focusin', function (event) {
         if (!overlay.contains(event.target)) (confirm ? confirm.querySelector('button') : input).focus();
       }, { capture: true });
       on(dock ? overlay : doc, 'keydown', function (event) {
-        if (event.isComposing || composing) return;
+        if (event.isComposing || composing || event.keyCode === 229) return;
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopImmediatePropagation();
-          if (share.dismiss(true)) return;
+          if (share.dismiss(true) || more.dismiss(true)) return;
           if (confirm) continueEditing();
           else requestClose();
         } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !confirm) {
@@ -289,7 +349,9 @@
           changed();
         }
       });
-      active = { focus: function () { (confirm ? confirm.querySelector('button') : input).focus(); },
+      active = { card: card, source: startText, focus: function () {
+        (confirm ? confirm.querySelector('button') : body.dataset.tab === 'preview' ? preview : input).focus();
+      },
         close: close, requestClose: requestClose };
       var svg = startText === undefined && !card.readShareSource().fragment && card.getSvg();
       if (svg) {
