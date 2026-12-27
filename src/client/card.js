@@ -814,23 +814,6 @@
       if (guess) setSkeletonSize(0, guess);
     }
 
-    /** Give the injected SVG a definite layout size so fit/zoom maths is exact. */
-    function normalizeInjectedSize(svg) {
-      if (!svg) return;
-      var viewBox = svg.getAttribute('viewBox');
-      if (viewBox) {
-        var parts = viewBox.split(/[\s,]+/).map(Number);
-        if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
-          svg.setAttribute('width', String(parts[2]));
-          svg.setAttribute('height', String(parts[3]));
-        }
-      }
-      // mermaid ships `max-width: …px` inline; our stage owns the sizing now.
-      svg.style.maxWidth = 'none';
-      svg.style.width = svg.getAttribute('width') || '';
-      svg.style.height = svg.getAttribute('height') || '';
-    }
-
     /** The key moves when the theme does; the size memo must follow it. */
     function keyNow() {
       return (card && card.key) || key;
@@ -855,7 +838,7 @@
         state.renderId = renderId;
         state.sanitized = result;
         state.error = null;
-        normalizeInjectedSize(result.svg);
+        MMS.normalizeInjectedSize(result.svg);
         undoColors = null;
         updateColors(result.svg);
         rememberSize(result.svg);

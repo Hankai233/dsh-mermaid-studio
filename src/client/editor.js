@@ -36,6 +36,7 @@
       input.value = base;
       input.spellcheck = false;
       input.setAttribute('aria-label', 'Mermaid 修改稿');
+      var draft = MMS.editorInput.create(input);
       var preview = node('div', 'mms-editor-preview mms-vp');
       preview.tabIndex = 0;
       preview.setAttribute('aria-label', '修改稿预览');
@@ -77,10 +78,15 @@
       }
       function setPreview(svg, source) {
         previewUndo = null; previewPalette = ''; previewSource = source;
+        MMS.normalizeInjectedSize(svg);
         stage.replaceChildren(svg);
         recolor();
       }
-      var viewport = MMS.createViewport({ viewport: preview, stage: stage, alwaysZoom: true });
+      var scaleLabel = node('span', 'mms-editor-scale', '100%');
+      var viewport = MMS.createViewport({ viewport: preview, stage: stage, alwaysZoom: true,
+        fitUpscale: true, fitPadding: 12, onScale: function (scale) {
+          scaleLabel.textContent = Math.round(scale * 100) + '%';
+        } });
       var share = MMS.createShare({
         exporter: app.exporter, logger: app.logger, root: shell, status: shareStatus,
         getSvg: function () { return !ticket && lastGood === revision ? stage.firstElementChild : null; },
@@ -115,10 +121,12 @@
       var editTab = button('编辑', function () { tab('edit'); input.focus(); });
       var previewTab = button('预览', function () { tab('preview'); preview.focus(); });
       function tab(value) {
+        draft.dismiss();
         body.dataset.tab = value;
         editTab.setAttribute('aria-pressed', String(value === 'edit'));
         previewTab.setAttribute('aria-pressed', String(value === 'preview'));
         tools.dataset.tab = value;
+        if (value === 'preview' && viewport.state().mode !== 'custom') viewport.fitPage();
       }
       tab('edit');
       tabs.append(editTab, previewTab);
@@ -130,9 +138,16 @@
       var update = button('立即预览', function () { render(true); });
       var fit = button('适应全图', function () { viewport.fitPage(); });
       fit.classList.add('mms-editor-fit');
+      var zoom = node('div', 'mms-editor-zoom mms-editor-fit');
+      var minus = button('−', function () { viewport.zoomBy(1 / 1.25); });
+      var plus = button('+', function () { viewport.zoomBy(1.25); });
+      minus.setAttribute('aria-label', '缩小预览');
+      plus.setAttribute('aria-label', '放大预览');
+      var actual = button('原始大小', function () { viewport.reset100(); });
+      zoom.append(minus, scaleLabel, plus, actual);
       update.classList.add('mms-editor-update');
       var copy = button('复制修改稿', share.copySource);
-      tools.append(liveLabel, update, fit, copy, share.trigger, more.trigger);
+      tools.append(liveLabel, update, fit, zoom, copy, share.trigger, more.trigger);
       var jump = button('定位原文', function () {
         tab('edit');
         input.focus();
@@ -152,7 +167,7 @@
       });
       diagnostics.hidden = true;
       status.textContent = '等待更新';
-      body.append(input, separator, preview);
+      body.append(draft.root, separator, preview);
       shell.append(header, sourceStatus, tabs, tools, status, jump, retry, reset, diagnostics, body, shareStatus);
       overlay.append(shell);
       (dock ? dock.mount : doc.body).append(overlay);
@@ -175,6 +190,7 @@
       }
 
       function changed() {
+        draft.refresh();
         modified.hidden = input.value === base;
         revision += 1;
         lastGood = -1;
@@ -185,6 +201,7 @@
 
       function pending(message) {
         jump.hidden = retry.hidden = reset.hidden = diagnostics.hidden = true;
+        draft.markError(0);
         var text = (stage.firstElementChild ? '上次成功预览 · ' : '') + message;
         if (status.textContent !== text) status.textContent = text;
       }
@@ -220,6 +237,7 @@
             var location = result.location;
             jump.hidden = !(location && location.original);
             if (!jump.hidden) jump.line = location.line;
+            draft.markError(location && location.original ? location.line : 0);
             retry.hidden = result.error !== '预览超时';
             reset.hidden = diagnostics.hidden = !result.error.includes('重置渲染器');
             var detail = location ? (location.original ? '原文' : '渲染输入') + '第 ' + location.line + ' 行：' : '';
@@ -228,10 +246,12 @@
             return;
           }
           var view = viewport.snapshot();
+          var mode = viewport.state().mode;
           setPreview(result.svg, result.source || input.value);
           viewport.releaseContent();
           var updated = viewport.snapshot();
-          if (view.w && view.h && Math.abs(updated.w / view.w - 1) < 0.15 && Math.abs(updated.h / view.h - 1) < 0.15) {
+          if (mode === 'custom' && view.vw && view.vh && updated.vw && updated.vh && view.w && view.h &&
+              Math.abs(updated.w / view.w - 1) < 0.15 && Math.abs(updated.h / view.h - 1) < 0.15) {
             viewport.centerOn((view.vw / 2 - view.x) / view.s, (view.vh / 2 - view.y) / view.s, view.s);
           } else viewport.fitPage();
           lastGood = at;
@@ -244,6 +264,7 @@
         closed = true;
         active = null;
         events.abort();
+        draft.dispose();
         cancel();
         unsubscribe();
         unsubscribePreferences();
@@ -342,6 +363,7 @@
       }, { capture: true });
       on(dock ? overlay : doc, 'keydown', function (event) {
         if (event.isComposing || composing || event.keyCode === 229) return;
+        if (draft.handleKey(event)) return;
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopImmediatePropagation();

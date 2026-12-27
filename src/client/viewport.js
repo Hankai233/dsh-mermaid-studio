@@ -56,6 +56,24 @@
   }
   MMS.inlineLayout = inlineLayout;
 
+  // The stage transform operates in viewBox units, not in the responsive
+  // percentage width emitted by Mermaid. Use the same natural SVG size in
+  // every stage, including detached draft renders.
+  MMS.normalizeInjectedSize = function (svg) {
+    if (!svg) return;
+    var parts = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+      svg.setAttribute('width', String(parts[2]));
+      svg.setAttribute('height', String(parts[3]));
+      svg.style.width = parts[2] + 'px';
+      svg.style.height = parts[3] + 'px';
+    } else {
+      svg.style.width = svg.getAttribute('width') || '';
+      svg.style.height = svg.getAttribute('height') || '';
+    }
+    svg.style.maxWidth = 'none';
+  };
+
   function createViewport(options) {
     var viewport = options.viewport;
     var stage = options.stage;
@@ -158,8 +176,8 @@
       // which is exactly what fit runs before.
       var viewBox = svg.getAttribute('viewBox');
       if (viewBox) {
-        var parts = viewBox.split(/[\s,]+/).map(Number);
-        if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        var parts = viewBox.trim().split(/[\s,]+/).map(Number);
+        if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
           cachedSvg = svg;
           cachedContent = { w: parts[2], h: parts[3] };
           return cachedContent;
@@ -291,9 +309,9 @@
       }
       var s;
       var clipped = false;
-      // "Fit" shrinks an oversized diagram and never blows a small one up: a
-      // 90px-wide flowchart at full-card width would be 14x type. Users who want
-      // it bigger zoom in.
+      // Inline cards and the reading viewer never upscale tiny diagrams. The
+      // draft preview opts in to using its available canvas, within the same
+      // upper bound as manual zoom.
       if (!alwaysZoom && content.w > 0 && content.h > 0) {
         var layout = inlineLayout(view.w, content, inlineCapHeight(options.heightRatio && options.heightRatio()));
         setInlineHeight(layout);
@@ -301,8 +319,12 @@
         s = layout.scale;
         clipped = layout.clipped;
         if (options.onFit) options.onFit(view.w, content);
-      } else if (mode === 'width') s = Math.min(1, view.w / content.w);
-      else s = Math.min(1, view.w / content.w, view.h / content.h);
+      } else {
+        var ceiling = options.fitUpscale ? maxScaleFor(content) : 1;
+        var padding = options.fitPadding || 0;
+        s = Math.min(ceiling, Math.max(1, view.w - padding * 2) / content.w);
+        if (mode !== 'width') s = Math.min(s, Math.max(1, view.h - padding * 2) / content.h);
+      }
       if (!isFinite(s) || s <= 0) return false;
       state.s = s;
       state.x = (view.w - content.w * s) / 2;

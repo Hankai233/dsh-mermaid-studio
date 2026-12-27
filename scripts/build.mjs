@@ -50,6 +50,7 @@ const CHUNKS = [
   'share.js',
   'diagram.js',
   'reading.js',
+  'editor-input.js',
   'editor.js',
   'directory.js',
   'sidebar.js',

@@ -144,9 +144,51 @@ async function rig(options) {
       writes.push(value);
     }
   });
-  const controller = env.MMS.createViewport({ viewport: viewport, stage: stage });
+  const controller = env.MMS.createViewport({ viewport: viewport, stage: stage, ...options?.viewportOptions });
   return { env, viewport, stage, writes, controller };
 }
+
+test('responsive Mermaid SVG gets a definite natural size before stage scaling', async () => {
+  const { MMS } = await load();
+  const svg = element('svg');
+  svg.attrs = { viewBox: ' -10, -20, 1600, 900.5 ', width: '100%' };
+  svg.style = { width: '100%', maxWidth: '1600px' };
+  MMS.normalizeInjectedSize(svg);
+  assert.equal(svg.getAttribute('width'), '1600');
+  assert.equal(svg.getAttribute('height'), '900.5');
+  assert.equal(svg.style.width, '1600px');
+  assert.equal(svg.style.height, '900.5px');
+  assert.equal(svg.style.maxWidth, 'none');
+  assert.equal(svg.getAttribute('viewBox'), ' -10, -20, 1600, 900.5 ');
+});
+
+test('draft preview fits the available canvas, including upscaling and hidden tabs', async (t) => {
+  const r = await rig({ viewportOptions: { alwaysZoom: true, fitUpscale: true, fitPadding: 12 } });
+  t.after(() => r.controller.dispose());
+  r.viewport.clientWidth = 0;
+  r.viewport.clientHeight = 0;
+  assert.equal(r.controller.fitPage(), false);
+  assert.equal(r.controller.state().mode, 'page');
+  r.viewport.clientWidth = 824;
+  r.viewport.clientHeight = 424;
+  assert.equal(r.controller.fitPage(), true);
+  assert.equal(r.controller.state().s, 2);
+  assert.equal(r.controller.state().x, 12);
+  assert.equal(r.controller.state().y, 12);
+  r.stage.firstElementChild.attrs.viewBox = '0 0 4000 2000';
+  r.controller.releaseContent();
+  r.controller.fitPage();
+  assert.equal(r.controller.state().s, 0.2);
+});
+
+test('reading viewer keeps the existing 100% upper fit limit', async (t) => {
+  const r = await rig({ viewportOptions: { alwaysZoom: true } });
+  t.after(() => r.controller.dispose());
+  r.viewport.clientWidth = 1000;
+  r.viewport.clientHeight = 800;
+  r.controller.fitPage();
+  assert.equal(r.controller.state().s, 1);
+});
 
 test('pointermove with no button held never pans, even when capture was refused', async (t) => {
   const r = await rig({ captureFails: true });

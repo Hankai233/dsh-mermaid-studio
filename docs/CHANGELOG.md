@@ -92,12 +92,17 @@
 | 2026-12-27 | 新增 / 测试 | dev 分支实现深浅色自定义流程图配色，并确立测试后经用户确认才合并 main 的流程 | — |
 | 2026-12-27 | 变更 / 测试 | 配色设置简化为 TOML 主题导入、模板下载和整体预览 | — |
 | 2026-12-27 | 变更 / 测试 | TOML 配色文件使用统一按钮样式，支持拖放导入 | — |
+| 2026-12-27 | 修复 / 测试 | 修复编辑副本的预览尺寸及缩放，补充预览控制和回归测试 | — |
+| 2026-12-27 | 新增 / 测试 | 编辑器增加行号、宿主代码字体、语法高亮与关键字补全 | — |
+| 2026-12-27 | 文档 | 重构中英文 README 首页，补齐动态版本、协议、语言、发布工作流和访问量徽章 | — |
+| 2026-12-27 | 发布 | 准备 0.4.5，交付自定义主题、编辑增强、预览修复与 README 更新 | `v0.4.5` |
 
-## [未发布]
+## 0.4.5 - 2026-12-27
 
 ### 新增
 
 - 2026-12-27 · 流程图配色支持浅色/深色两套草稿、角色及连线取色、对比度校验、全局应用与跨窗口冲突处理；在 SVG 挂载阶段重着色，保留作者样式和缓存。（`src/client/palette.js`、`src/client/palette-settings.js`、`src/client/card.js`）
+- 2026-12-27 · 副本编辑器增加随滚动同步的逻辑行号、错误行标记、动态继承 DSH「代码字体」、Mermaid 关键字/注释/字符串/连接线/数字高亮及上下文关键字补全；支持自动提示、Ctrl/⌘+Space、方向键、Enter/Tab 和 Esc。保留原生输入框、撤销与中文输入，长行横向滚动避免行号错位。（`src/client/editor-input.js`、`src/client/editor.js`、`src/client/styles.js`、`scripts/build.mjs`）
 
 ### 变更
 
@@ -105,15 +110,24 @@
 - 2026-12-27 · 用 Alacritty 风格的 TOML 主题导入、模板下载和整套色板预览取代逐节点角色编辑；浅深主题独立保存，自动推导节点颜色并校正对比度，保留已有色板兼容性。（`src/client/palette.js`、`src/client/palette-settings.js`、`src/client/export.js`）
 - 2026-12-27 · TOML 主题文件选择改为统一的设置按钮和带拖入状态的上传区；点击和拖放复用相同的单文件、大小与格式校验，读取时禁用导入，并避免文件被拖至宿主页面。（`src/client/palette-settings.js`、`src/client/styles.js`）
 
+- 2026-12-27 · 更新包及锁文件至 0.4.5，更新中英文 README 新功能说明，准备通过 v0.4.5 标签触发 npm 发布。（package.json、package-lock.json、README.md、README.en.md）
+
+### 修复
+
+- 2026-12-27 · 编辑副本预览统一使用 SVG viewBox 自然尺寸，避免 Mermaid 百分比宽度与画布缩放叠加造成微小图表；预览适应可用空间、隐藏标签页显示时重新适配，并提供放大、缩小、原始大小和比例显示，成功时隐藏错误处理按钮。（`src/client/editor.js`、`src/client/viewport.js`、`src/client/card.js`、`src/client/styles.js`）
+
 ### 测试
 
 - 2026-12-27 · 补充色板规范化、草稿与冲突单测，Chromium 验证零重渲染、双窗口同步、320 px 面板和 500 节点换色；记录实机待验项。（`test/custom-palette.test.mjs`、`test/palette-settings.test.mjs`、`docs/custom-colors-validation.md`）
 - 2026-12-27 · 增加 TOML 色板解析、非法文件、自动对比度及独立导入草稿回归。（`test/custom-palette.test.mjs`、`test/palette-settings.test.mjs`）
 - 2026-12-27 · 增加点击文件选择、拖入反馈、子元素拖离、多文件拒绝、读取锁和正确落入草稿的回归测试。（`test/palette-settings.test.mjs`）
+- 2026-12-27 · 新增响应式 SVG 尺寸、隐藏预览画布重新适配及阅读器原有缩放限制的回归单测；Chromium 验证 754 px 画布内时序图显示宽度约 730 px，切换标签、修改稿、缩放及侧栏变窄均通过，原有编辑与侧栏用例 43、46 通过。（`test/viewport-drag.test.mjs`）
+- 2026-12-27 · 增加编辑器高亮无损、按图类型补全、关键字替换范围和代码字体继承回归；Chromium 用例 50 验证 360 px 侧栏的 122 行长稿横纵滚动、宿主字体热切换、语法高亮、错误行、补全撤销与中文输入事件，原有用例 43、46、47 通过。（`test/editor-input.test.mjs`）
 
 ### 文档
 
 - 2026-12-27 · 在本地设计目录新增提案 15，明确深浅色编辑、预览与应用、手写样式保护及全屏和导出验收，避免调整配色时改写源码或重复渲染。（`docs/design/15-custom-colors.md`、`docs/design/README.md`）
+- 2026-12-27 · 重构中英文 README，采用居中徽章和快速导航、安装优先、功能表格及效果预览，区分正式版与 dev 功能，保留部署、技术原理和测试说明。（`README.md`、`README.en.md`）
 
 ## 0.4.4 - 2026-12-27
 
