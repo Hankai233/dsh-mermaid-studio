@@ -29,6 +29,7 @@ const SRC = path.join(ROOT, 'src', 'client');
 const OUT = path.join(ROOT, 'lib');
 
 const CHUNKS = [
+  'palette.js',
   'config.js',
   'logger.js',
   'stats.js',
@@ -57,6 +58,7 @@ const CHUNKS = [
   'diag.js',
   'scan.js',
   'index.js',
+  'palette-settings.js',
   'register.js'
 ];
 

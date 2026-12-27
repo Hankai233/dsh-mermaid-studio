@@ -222,13 +222,13 @@
       if (move && item && !manualPan) focus(item, animate);
     }
 
-    function run(id) {
+    function run(id, preserveView) {
       clearTimeout(timer);
       if (!binding || panel.hidden || composing) return;
       hits = MMS.diagram.matchNodes(binding.graph.nodes, input.value);
       var stable = id && binding.graph.byId.get(id);
       current = hits.length ? Math.max(0, hits.indexOf(stable)) : -1;
-      select(true);
+      select(!preserveView);
     }
 
     function step(delta) {
@@ -286,7 +286,7 @@
     });
 
     return {
-      replace: function (svg) {
+      replace: function (svg, preserveView) {
         var id = hits[current] && hits[current].id;
         if (binding) binding.dispose();
         MMS.diagram.clearMarks(svg);
@@ -294,7 +294,7 @@
           enabled: options.enabled, doubleClick: options.doubleClick, locked: options.getLock(), onLock: options.onLock, focus: focus, fullscreen: true });
         trigger.hidden = !binding.graph.nodes.length;
         if (trigger.hidden) close(false);
-        else run(id);
+        else run(id, preserveView);
         map.setNodes(binding.graph.nodes);
       },
       keydown: function (event) {

@@ -41,7 +41,11 @@ async function loadRegister(createApp = () => ({ start() {}, dispose() {} })) {
     }
   };
   sandbox.globalThis = sandbox;
-  vm.runInContext(source, vm.createContext(sandbox), { filename: 'register.js' });
+  const context = vm.createContext(sandbox);
+  for (const name of ['palette.js', 'palette-settings.js']) {
+    vm.runInContext(await readFile(path.join(ROOT, 'src', 'client', name), 'utf8'), context, { filename: name });
+  }
+  vm.runInContext(source, context, { filename: 'register.js' });
   return { pkg, registrations };
 }
 

@@ -45,6 +45,19 @@
     var flights = new Map();
     var mounts = new Map();
     var mountFrame = null;
+    var paletteFrame = null, palettePending = new Set();
+    function schedulePalette() {
+      if (disposed || paletteFrame !== null || !palettePending.size) return;
+      paletteFrame = g.requestAnimationFrame(function () {
+        paletteFrame = null;
+        var batch = Array.from(palettePending).slice(0, 4);
+        batch.forEach(function (card) {
+          palettePending.delete(card);
+          if (!disposed && card.el.isConnected) card.refreshPreferences(['flowPalette']);
+        });
+        schedulePalette();
+      });
+    }
     var perf = app.stats.performance;
     var scheduler = app.scheduler;
 
@@ -151,7 +164,10 @@
         if (perf && record.visible && !wasVisible && record.needsDecide && !record.timing) {
           record.timing = perf.begin(entry.time);
         }
-        if (record.visible) clearTimeout(record.releaseTimer);
+        if (record.visible) {
+          clearTimeout(record.releaseTimer);
+          if (palettePending.delete(record.card)) record.card.refreshPreferences(['flowPalette']);
+        }
         if (wasVisible && !record.visible) leaveViewport(record);
         if (record.visible && (record.needsDecide || (record.card.state.phase === 'pending' && !record.job))) {
           scheduleRender(record, 'visible');
@@ -1385,6 +1401,8 @@
       rootWatcher.disconnect();
       if (mountFrame !== null && g.cancelAnimationFrame) g.cancelAnimationFrame(mountFrame);
       mounts.clear();
+      if (paletteFrame !== null) g.cancelAnimationFrame(paletteFrame);
+      palettePending.clear();
       flights.clear();
       cancelBackground();
       if (offQuiet) offQuiet();
@@ -1455,9 +1473,23 @@
       },
       cancelPrerender: cancelBackground,
       refreshPreferences: function (changed) {
+        var entries = [];
         roots.forEach(function (record) {
-          record.cards.forEach(function (entry) { entry.card.refreshPreferences(changed); });
+          record.cards.forEach(function (entry) { entries.push(entry); });
         });
+        // Fullscreen source first, then visible cards, then still-mounted
+        // offscreen cards. Each update reads the latest preference snapshot.
+        if (changed.includes('flowPalette')) entries.sort(function (a, b) {
+          return (b.card.isInViewer() ? 2 : b.visible ? 1 : 0) - (a.card.isInViewer() ? 2 : a.visible ? 1 : 0);
+        });
+        var onlyPalette = changed.length === 1 && changed[0] === 'flowPalette';
+        if (changed.includes('flowPalette')) palettePending.clear();
+        entries.forEach(function (entry) {
+          if (onlyPalette && !entry.visible && !entry.card.isInViewer()) {
+            if (entry.card.state.phase === 'ready' || entry.card.state.phase === 'error') palettePending.add(entry.card);
+          } else entry.card.refreshPreferences(changed);
+        });
+        schedulePalette();
       },
       refreshVisibility: refreshVisibility,
       /** QA: force a prerender attempt past the quiet gate. */

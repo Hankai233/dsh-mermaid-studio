@@ -56,6 +56,30 @@
       var revision = 0, lastGood = -1, timer, ticket, composing = false, slow = 0;
       var closed = false, confirm = null;
       var afterClose = null;
+      var previewSource = '', previewUndo = null, previewPalette = '', previewColors = false;
+      function useColors() {
+        return card.state.manualColors ? card.state.colorsOn : app.config.autoColors !== false;
+      }
+      function recolor() {
+        var svg = stage.firstElementChild;
+        if (!svg || !MMS.palette.isFlow(previewSource)) return;
+        var enabled = useColors(), theme = app.theme();
+        var key = MMS.palette.key(app.config.flowPalette, theme);
+        if (previewPalette === key && previewColors === enabled) return;
+        if (previewUndo) previewUndo();
+        previewUndo = null;
+        previewPalette = key; previewColors = enabled;
+        if (enabled) {
+          try { previewUndo = MMS.flowInternals.paintFlow(svg, previewSource, theme === 'dark', app.config.flowPalette); }
+          catch (error) { share.flash('已保留原图配色'); }
+        }
+        share.invalidate();
+      }
+      function setPreview(svg, source) {
+        previewUndo = null; previewPalette = ''; previewSource = source;
+        stage.replaceChildren(svg);
+        recolor();
+      }
       var viewport = MMS.createViewport({ viewport: preview, stage: stage, alwaysZoom: true });
       var share = MMS.createShare({
         exporter: app.exporter, logger: app.logger, root: shell, status: shareStatus,
@@ -204,7 +228,7 @@
             return;
           }
           var view = viewport.snapshot();
-          stage.replaceChildren(result.svg);
+          setPreview(result.svg, result.source || input.value);
           viewport.releaseContent();
           var updated = viewport.snapshot();
           if (view.w && view.h && Math.abs(updated.w / view.w - 1) < 0.15 && Math.abs(updated.h / view.h - 1) < 0.15) {
@@ -344,6 +368,7 @@
         }
       });
       var unsubscribePreferences = app.preferences.subscribe(function (changedPrefs) {
+        if (changedPrefs.includes('flowPalette') || changedPrefs.includes('autoColors')) recolor();
         if (changedPrefs.includes('theme') || changedPrefs.includes('fontSize')) {
           overlay.dataset.diagramTheme = app.config.theme === 'follow' ? '' : app.config.theme;
           changed();
@@ -355,9 +380,9 @@
         close: close, requestClose: requestClose };
       var svg = startText === undefined && !card.readShareSource().fragment && card.getSvg();
       if (svg) {
-        var initial = app.sanitizer.clone(svg);
+        var initial = card.cloneUncolored ? card.cloneUncolored() : app.sanitizer.clone(svg);
         MMS.diagram.clearMarks(initial);
-        stage.append(initial);
+        setPreview(initial, card.source || original);
         lastGood = revision;
         status.textContent = card.state.vertical ? '当前图表 · 使用纵排' : '当前图表';
         viewport.fitPage();

@@ -21,8 +21,29 @@
     slots.inject(slot, function () {
       var React = require('react');
       var h = React.createElement;
+      var PaletteSettings = MMS.createPaletteSettings(React, app);
       function Settings() {
         var [feedback, setFeedback] = React.useState('');
+        var [paletteOpen, setPaletteOpen] = React.useState(false);
+        var paletteApi = React.useRef(null);
+        var paletteTrigger = React.useRef(null);
+        function closePalette() { setPaletteOpen(false); if (paletteTrigger.current) paletteTrigger.current.focus(); }
+        React.useEffect(function () {
+          return MMS.theme.subscribe(function () { redraw(function (n) { return n+1; }); });
+        }, []);
+        function resetPreferences() {
+          setFeedback(app.preferences.reset() ? '已恢复本地默认值' : '仅本次窗口有效');
+        }
+        function paletteEntry() {
+          var theme = MMS.palette.themeKey(app.theme());
+          var colors = MMS.palette.resolve(app.config.flowPalette, theme);
+          return h('div', {className:'mms-pref-row'},
+            h('span',{className:'mms-pref-label'},'流程图配色',
+              h('small',null,app.config.flowPaletteUnknown ? '内置 · 配色版本不支持' : app.config.flowPalette && app.config.flowPalette[theme] ? '已自定义' : '内置')),
+            h('button',{type:'button',className:'mms-btn mms-pref-action mms-palette-entry',ref:paletteTrigger,'aria-expanded':paletteOpen,'aria-controls':'mms-flow-palette-panel',onClick:function(){
+              if(paletteOpen && paletteApi.current) paletteApi.current.close(); else setPaletteOpen(true);
+            }}, MMS.palette.roles.map(function(role){return h('span',{key:role,className:'mms-palette-dot',style:{background:colors[role].fill,borderColor:colors[role].stroke}});}),paletteOpen?'收起':'编辑'));
+        }
         var [usage, setUsage] = React.useState(null);
         var [confirm, setConfirm] = React.useState('');
         var [busy, setBusy] = React.useState(false);
@@ -100,12 +121,13 @@
         return h('section', { className: 'mms-log-settings mms-preferences' },
           h('h2', { className: 'mms-pref-heading' }, '图表设置'),
           h('div', { className: 'mms-pref-grid' },
-            group('外观', [field('theme', '图表主题', theme), field('autoColors', '自动配色'),
+            group('外观', [field('theme', '图表主题', theme), field('autoColors', '自动配色'), paletteEntry(),
               field('autoVertical', '自动纵排'), field('cardHeight', '卡片限高', heights), field('fontSize', '字号', fonts)]),
             group('交互', [field('highlight', '节点关联高亮'),
               field('minimap', '全屏小地图', [['auto', '自动'], ['always', '总是显示'], ['off', '关闭']]),
               field('doubleClick', '双击画布', [['toggle', '适应与原大切换'], ['off', '关闭']]),
               field('repair', '语法纠错', [['off', '关闭'], ['suggest', '提供建议'], ['auto', '自动尝试']])])),
+          paletteOpen && h(PaletteSettings, {api:paletteApi,close:closePalette,reset:resetPreferences,feedback:setFeedback}),
           app.config.pngEnabled && group('导出', [
             h('div', { className: 'mms-pref-grid mms-pref-grid-rows' },
               field('downloadFormat', '默认下载格式', [['svg', 'SVG'], ['png', 'PNG']]),
@@ -132,7 +154,7 @@
             h('div', { className: 'mms-pref-actions' },
               h('button', { className: 'mms-btn mms-pref-action mms-log-export', type: 'button', onClick: exportLogs }, '导出日志'),
               button('恢复偏好默认值', function () {
-                setFeedback(app.preferences.reset() ? '已恢复本地默认值' : '仅本次窗口有效');
+                if (paletteOpen && paletteApi.current) paletteApi.current.reset(); else resetPreferences();
               }))),
           h('div', { className: 'mms-pref-feedback', role: 'status' }, feedback));
       }

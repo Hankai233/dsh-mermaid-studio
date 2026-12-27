@@ -294,7 +294,7 @@
           if (outcome.type === 'ready') {
             try {
               var target = g.document.createElement('div');
-              finish({ svg: sanitizer.inject(target, outcome.svg, outcome.renderId).svg, ms: ms });
+              finish({ svg: sanitizer.inject(target, outcome.svg, outcome.renderId).svg, source: prepared.source, ms: ms });
             }
             catch (error) { finish({ error: '预览结果未通过图像过滤', ms: ms }); }
           } else if (outcome.type === 'timeout') {

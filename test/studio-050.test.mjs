@@ -16,7 +16,7 @@ async function load(options = {}) {
     removeEventListener: (name) => events.delete(name),
     ...options
   });
-  for (const name of ['config', 'fence', 'repair', 'diagram', 'reading']) {
+  for (const name of ['palette', 'config', 'fence', 'repair', 'diagram', 'reading']) {
     vm.runInContext(await readFile(new URL(`../src/client/${name}.js`, import.meta.url), 'utf8'), runtime);
   }
   return { runtime, api: runtime.__MMS__, state, events };

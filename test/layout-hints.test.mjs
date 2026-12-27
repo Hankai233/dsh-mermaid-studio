@@ -26,7 +26,7 @@ async function loadHints() {
   const sandbox = { console, localStorage, Date, Math, JSON, Map, isFinite, Number };
   sandbox.globalThis = sandbox;
   const context = vm.createContext(sandbox);
-  for (const name of ['viewport.js', 'config.js', 'key.js', 'card.js']) {
+  for (const name of ['palette.js', 'viewport.js', 'config.js', 'key.js', 'card.js']) {
     vm.runInContext(await readFile(path.join(CHUNKS, name), 'utf8'), context, { filename: name });
   }
   return { MMS: sandbox.__MMS__, store };

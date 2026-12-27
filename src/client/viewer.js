@@ -265,7 +265,7 @@
         function update() {
           if (controller !== view || stage.firstElementChild !== next) return;
           if (refit && view) view.fitPage();
-          if (reading) reading.replace(next);
+          if (reading) reading.replace(next, !refit);
         }
         if (fitFrame && g.cancelAnimationFrame) g.cancelAnimationFrame(fitFrame);
         if (refit && typeof requestAnimationFrame === 'function') {
@@ -289,6 +289,7 @@
           return;
         }
         if (reason === 'ready' || reason === 'colors') {
+          share.invalidate();
           refreshSvg(reason === 'ready');
           share.refresh();
         } else if (reason === 'pending') share.refresh();

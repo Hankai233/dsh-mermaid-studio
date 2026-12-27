@@ -155,7 +155,8 @@
   function readPreferences() {
     try {
       var document = JSON.parse(readLs(PREF_KEY));
-      return document && document.schema === 1 && document.values || {};
+      return document && document.schema === 1 && document.values &&
+        typeof document.values === 'object' && !Array.isArray(document.values) ? document.values : {};
     } catch (error) {
       return {};
     }
@@ -186,6 +187,14 @@
         config[key] = value;
         sources[key] = source;
       });
+      // Palette is local-only and compared by effective value, not object identity.
+      if (MMS.palette) {
+        var previous = config.flowPalette;
+        config.flowPalette = MMS.palette.compact(values.flowPalette);
+        config.flowPaletteUnknown = MMS.palette.unknownVersion(values.flowPalette);
+        sources.flowPalette = temporary ? '本窗口' : config.flowPalette ? '本地' : '默认';
+        if (MMS.palette.key(previous) !== MMS.palette.key(config.flowPalette)) changed.push('flowPalette');
+      }
       listeners.forEach(function (listener) { listener(changed); });
     }
 
@@ -211,6 +220,21 @@
     g.addEventListener('storage', storage);
     return {
       sources: sources,
+      latestPalette: function () {
+        return MMS.palette.compact((temporary || readPreferences()).flowPalette);
+      },
+      setFlowPalette: function (value, expected, overwrite) {
+        if (MMS.palette.validate(value).errors.length) return { invalid: true };
+        var next = { ...(temporary || readPreferences()) };
+        if (!overwrite && MMS.palette.key(next.flowPalette) !== expected) {
+          values = next;
+          apply();
+          return { conflict: true, value: MMS.palette.compact(next.flowPalette) };
+        }
+        var normalized = MMS.palette.compact(value);
+        if (normalized) next.flowPalette = normalized; else delete next.flowPalette;
+        return { saved: persist(next) };
+      },
       set: function (key, value) {
         if (!validPref(key, value) || sources[key] === '宿主') return false;
         return persist({ ...(temporary || readPreferences()), [key]: value });

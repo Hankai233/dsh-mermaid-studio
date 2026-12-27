@@ -171,22 +171,7 @@
     return size.w > size.h * 2 && (width - 24) / size.w < (current ? 0.85 : 0.76);
   }
 
-  // Only constant colors go into sanitized SVGs.
-  // Each tuple contains background, outline and label, in that order.
-  var flowColors = {
-    dark: {
-      input: ['#193655','#72adf8','#e0efff'], work: ['#123e35','#55c6a1','#d5f9ec'],
-      check: ['#372c55','#b29aee','#f0e9ff'], output: ['#48341e','#efb568','#fff0d5'],
-      end: ['#123b49','#59c5d9','#d3f8ff'], error: ['#4d262f','#f08798','#ffe3e7'],
-      aux: ['#2e3642','#9faec1','#ecf1fa']
-    },
-    light: {
-      input: ['#e7f1ff','#4076bb','#173f74'], work: ['#e0f6ed','#248366','#10533f'],
-      check: ['#f0ebff','#8060bd','#4f367d'], output: ['#fff1dc','#b66a16','#743c09'],
-      end: ['#def6fa','#227f92','#104e5e'], error: ['#ffeaed','#bf4d61','#852236'],
-      aux: ['#edf1f6','#6f7e92','#344359']
-    }
-  };
+  var flowColors = MMS.palette.tuples;
 
   function flowRole(label, incoming, outgoing, decision, group) {
     if (/失败|异常|错误|告警|警告|超时|拒绝|报错|\b(?:fail(?:ure|ed)?|error|warning|timeout|exception)\b/i.test(label)) return 'error';
@@ -248,8 +233,8 @@
     return null;
   }
 
-  function paintFlow(svg, source, dark) {
-    var palette = dark ? flowColors.dark : flowColors.light;
+  function paintFlow(svg, source, dark, overrides) {
+    var palette = MMS.palette.resolve(overrides, dark ? 'dark' : 'light');
     var hints = flowHints(source), nodes = new Map(), saved = new Map();
     function set(el, key, value) {
       if (!saved.has(el)) saved.set(el, el.getAttribute('style'));
@@ -269,7 +254,7 @@
         var id = bareId(MMS.diagram.localId(svg, el.id));
         nodes.set(id, {el:el, incoming:0, outgoing:0});
       });
-      var line = dark ? '#b6c6d9' : '#526782';
+      var line = palette.line;
       var customLinks = /(?:^|[;\n])\s*linkStyle\s/i.test(source);
       svg.querySelectorAll('path.flowchart-link').forEach(function (path) {
         var pair = MMS.diagram.endpoints(MMS.diagram.localId(svg, path.id), path.getAttribute('class') || '', nodes);
@@ -291,13 +276,13 @@
         var diamond = shape.localName === 'polygon' && shape.points && shape.points.numberOfItems === 4;
         var role = flowRole((label || el).textContent.trim(), info.incoming, info.outgoing, diamond, hints.groups.get(id));
         var colors = palette[role];
-        set(shape,'fill',colors[0]); set(shape,'stroke',colors[1]); set(shape,'stroke-width','1.5px');
+        set(shape,'fill',colors.fill); set(shape,'stroke',colors.stroke); set(shape,'stroke-width','1.5px');
         if (shape.localName === 'rect' && !parseFloat(shape.getAttribute('rx')) && !parseFloat(shape.getAttribute('ry'))) {
           set(shape,'rx','7px'); set(shape,'ry','7px');
         }
         el.querySelectorAll('text,tspan,.nodeLabel,.label,foreignObject div,foreignObject span,foreignObject p').forEach(function (text) {
-          if (!text.style.color) set(text,'color',colors[2]);
-          if (!text.style.fill) set(text,'fill',colors[2]);
+          if (!text.style.color) set(text,'color',colors.text);
+          if (!text.style.fill) set(text,'fill',colors.text);
         });
       });
       svg.querySelectorAll('g.cluster').forEach(function (el) {
@@ -308,11 +293,23 @@
         var candidates = [own];
         el.querySelectorAll('g.node').forEach(function (node) { candidates.push(MMS.diagram.localId(svg, node.id)); });
         var colors = palette[clusterGroup(candidates, hints) || 'aux'];
-        set(rect,'fill',colors[1]); set(rect,'fill-opacity',dark ? '0.085' : '0.065');
-        set(rect,'stroke',colors[1]); set(rect,'stroke-opacity','0.55');
+        set(rect,'fill',colors.stroke); set(rect,'fill-opacity',dark ? '0.085' : '0.065');
+        set(rect,'stroke',colors.stroke); set(rect,'stroke-opacity','0.55');
         set(rect,'rx','10px'); set(rect,'ry','10px');
       });
     } catch (error) { restore(); throw error; }
+    // Restore a detached copy without ever mutating the live card. Clone IDs
+    // are scoped afterwards by the sanitizer's existing clone routine.
+    restore.copy = function () {
+      var copy = svg.cloneNode(true);
+      var original = svg.querySelectorAll('*'), cloned = copy.querySelectorAll('*');
+      original.forEach(function (element, i) {
+        if (!saved.has(element)) return;
+        var style = saved.get(element);
+        if (style === null) cloned[i].removeAttribute('style'); else cloned[i].setAttribute('style', style);
+      });
+      return copy;
+    };
     return restore;
   }
 
@@ -320,7 +317,7 @@
     flowColors, flowRole, flowHints, flowEndpoints: function (id, classes, ids) {
       return MMS.diagram.endpoints(id, classes, ids);
     }, bareId, clusterGroup,
-    verticalSource, preferVertical
+    verticalSource, preferVertical, paintFlow
   };
 
   /**
@@ -486,7 +483,7 @@
     var errorDetail = el('pre', 'mms-error-detail');
     var errorActions = el('div', 'mms-error-actions');
     var repairBox = el('div', 'mms-repair');
-    var repairTicket = null;
+    var repairTicket = null, repairRecolor = null;
     var autoRepairSource = null;
     var originalSyntax = null;
     var exportLogsButton = textButton('导出日志', '导出日志', function () {
@@ -549,7 +546,7 @@
     layoutButton.classList.add('mms-layout');
     layoutButton.hidden = true;
     floatBar.appendChild(layoutButton);
-    var undoColors = null;
+    var undoColors = null, paintedPalette = null;
     var colorButton = iconButton(icon(ICONS.palette), '切换本图的自动配色', function () {
       toggleColors();
     });
@@ -584,10 +581,11 @@
     function updateColors(svg) {
       if (undoColors) undoColors();
       undoColors = null;
-      colorButton.hidden = !svg || !/^[ \t]*(?:flowchart|graph)\b/im.test(card.source) || !svg.querySelector('g.node');
+      colorButton.hidden = !svg || !MMS.palette.isFlow(card.source) || !svg.querySelector('g.node');
       if (colorButton.hidden) return;
+      paintedPalette = MMS.palette.key(config.flowPalette, app.theme());
       if (state.colorsOn && !state.colorsBroken) {
-        try { undoColors = paintFlow(svg, card.source, app.theme() === 'dark'); }
+        try { undoColors = paintFlow(svg, card.source, app.theme() === 'dark', config.flowPalette); }
         catch (err) { state.colorsOn = false; state.colorsBroken = true; flash('已保留原图配色'); }
       }
       colorButton.setAttribute('aria-pressed', String(state.colorsOn));
@@ -926,6 +924,7 @@
     function resetRepair() {
       if (repairTicket) repairTicket.cancel();
       repairTicket = null;
+      repairRecolor = null;
       repairBox.replaceChildren();
     }
 
@@ -956,6 +955,7 @@
       var undo = textButton('恢复原错误视图', '关闭修复预览', function () {
         if (repairTicket) repairTicket.cancel();
         repairTicket = null;
+        repairRecolor = null;
         result.replaceChildren();
         status.textContent = '';
         preview.disabled = false;
@@ -990,6 +990,20 @@
           if (repairTicket !== ticket || disposed || readShareSource().text !== raw.text) return;
           if (outcome.svg) {
             result.replaceChildren(outcome.svg);
+            var undo = null, lastKey = null, lastOn = null;
+            repairRecolor = function () {
+              var key = MMS.palette.key(config.flowPalette, app.theme());
+              if (key === lastKey && state.colorsOn === lastOn) return;
+              lastKey = key; lastOn = state.colorsOn;
+              if (undo) undo();
+              undo = null;
+              var source = outcome.source || change.text;
+              if (state.colorsOn && MMS.palette.isFlow(source)) {
+                try { undo = paintFlow(outcome.svg, source, app.theme() === 'dark', config.flowPalette); }
+                catch (error) { flash('已保留原图配色'); }
+              }
+            };
+            repairRecolor();
             status.textContent = '已预览 1 处修复';
           } else status.textContent = '修复预览失败 · ' + outcome.error;
         });
@@ -1154,9 +1168,14 @@
       toggleColors: toggleColors,
       toggleLayout: toggleLayout,
       refreshPreferences: function (changed) {
-        if (changed.includes('autoColors') && !state.manualColors) {
-          state.colorsOn = config.autoColors;
-          updateColors(card.getSvg());
+        var toggle = changed.includes('autoColors') && !state.manualColors && state.colorsOn !== config.autoColors;
+        if (toggle) state.colorsOn = config.autoColors;
+        var svg = card.getSvg();
+        var recolor = changed.includes('flowPalette') && state.colorsOn &&
+          paintedPalette !== MMS.palette.key(config.flowPalette, app.theme());
+        if (svg && !colorButton.hidden && (toggle || recolor) &&
+            !changed.some(function (key) { return ['theme', 'fontSize', 'autoVertical'].includes(key); })) {
+          updateColors(svg);
           share.invalidate();
           notifyControls('colors');
         }
@@ -1167,6 +1186,13 @@
         if (changed.includes('cardHeight')) controller.refit();
         if (changed.includes('highlight') && relations) relations.refresh();
         if (changed.includes('repair') && state.phase === 'error') showRepair(originalSyntax);
+        else if (repairRecolor && (toggle || changed.includes('flowPalette'))) repairRecolor();
+      },
+      isInViewer: function () { return inViewer; },
+      cloneUncolored: function () {
+        var svg = card.getSvg();
+        if (!svg) return null;
+        return app.sanitizer.clone(undoColors ? undoColors.copy() : svg);
       },
       getNodeLock: function () { return lockedNode; },
       setNodeLock: function (id) { lockedNode = id; },
