@@ -35,7 +35,7 @@ Mermaid Studio is an open-source diagram plugin for DeepSeek Harness (DSH). It r
 
 ## Quick start
 
-**Compatibility:** Version 0.4.5 declares support for DSH `0.2.1-rc.2` through `0.4.0-rc.1`, including prereleases, on desktop and web. The official web host was verified on 0.4.0-alpha.1; 0.4.0-rc.1 was checked against upstream source, with live-host acceptance still pending.
+**Compatibility:** Starting with version 0.4.6, the DSH requirement is `>=0.2.1-rc.2`, including prereleases, with no upper version limit, on desktop and web. The official web host was verified on 0.4.0-alpha.1; 0.4.0-rc.1 was checked against upstream source, with live-host acceptance still pending. Removing the upper limit does not mean every future version has been verified.
 
 ### Install in DSH (recommended)
 
