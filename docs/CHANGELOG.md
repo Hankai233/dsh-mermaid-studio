@@ -91,6 +91,7 @@
 | 2026-12-27 | 文档 | 补充流程图自定义配色设计与验收清单 | — |
 | 2026-12-27 | 新增 / 测试 | dev 分支实现深浅色自定义流程图配色，并确立测试后经用户确认才合并 main 的流程 | — |
 | 2026-12-27 | 变更 / 测试 | 配色设置简化为 TOML 主题导入、模板下载和整体预览 | — |
+| 2026-12-27 | 变更 / 测试 | TOML 配色文件使用统一按钮样式，支持拖放导入 | — |
 
 ## [未发布]
 
@@ -102,11 +103,13 @@
 
 - 2026-12-27 · 约定所有改动先在 dev 实现和测试，用户明确确认后才合并 main。（`AGENTS.md`）
 - 2026-12-27 · 用 Alacritty 风格的 TOML 主题导入、模板下载和整套色板预览取代逐节点角色编辑；浅深主题独立保存，自动推导节点颜色并校正对比度，保留已有色板兼容性。（`src/client/palette.js`、`src/client/palette-settings.js`、`src/client/export.js`）
+- 2026-12-27 · TOML 主题文件选择改为统一的设置按钮和带拖入状态的上传区；点击和拖放复用相同的单文件、大小与格式校验，读取时禁用导入，并避免文件被拖至宿主页面。（`src/client/palette-settings.js`、`src/client/styles.js`）
 
 ### 测试
 
 - 2026-12-27 · 补充色板规范化、草稿与冲突单测，Chromium 验证零重渲染、双窗口同步、320 px 面板和 500 节点换色；记录实机待验项。（`test/custom-palette.test.mjs`、`test/palette-settings.test.mjs`、`docs/custom-colors-validation.md`）
 - 2026-12-27 · 增加 TOML 色板解析、非法文件、自动对比度及独立导入草稿回归。（`test/custom-palette.test.mjs`、`test/palette-settings.test.mjs`）
+- 2026-12-27 · 增加点击文件选择、拖入反馈、子元素拖离、多文件拒绝、读取锁和正确落入草稿的回归测试。（`test/palette-settings.test.mjs`）
 
 ### 文档
 

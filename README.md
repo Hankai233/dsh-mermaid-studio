@@ -38,7 +38,7 @@ DeepSeek Harness 插件：对话里的 mermaid 围栏直接渲染成图。图能
 
 ### 导入 TOML 配色主题
 
-打开图表设置中的「流程图配色 → 主题」，选择浅色或深色，下载对应 TOML 模板或导入已有的独立主题，然后预览并应用。主题使用 `[colors.primary]`（`background`、`foreground`）和 `[colors.normal]`（八种 ANSI 颜色），颜色为引号内的六位十六进制值。可读取独立色板文件，不读取终端配置的 import 指令；`[colors.bright]` 等额外颜色表不改变流程图。主题背景只参与节点颜色推导，不更改 DSH 界面背景。
+打开图表设置中的「流程图配色 → 主题」，选择浅色或深色，下载对应 TOML 模板，点击「选择文件」或将单个 `.toml` 文件拖到导入区，然后预览并应用。主题使用 `[colors.primary]`（`background`、`foreground`）和 `[colors.normal]`（八种 ANSI 颜色），颜色为引号内的六位十六进制值。可读取独立色板文件，不读取终端配置的 import 指令；`[colors.bright]` 等额外颜色表不改变流程图。主题背景只参与节点颜色推导，不更改 DSH 界面背景。
 
 ### 全屏里的配色与方向切换
 

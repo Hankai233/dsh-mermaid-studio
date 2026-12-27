@@ -38,7 +38,7 @@ On hosts without the sidebar extension, use the diagram menu to open the standal
 
 ### Import a TOML color scheme
 
-Open flowchart palette → theme in diagram settings. Select light or dark, download its TOML template or import a standalone theme, preview, then apply. The required tables are `[colors.primary]` (`background`, `foreground`) and `[colors.normal]` (eight ANSI colors), using quoted six-digit hex colors. Terminal configuration imports are not followed; additional color tables such as `[colors.bright]` do not affect flowcharts. The theme background is used to derive node colors, not to change the DSH interface background.
+Open flowchart palette → theme in diagram settings. Select light or dark, download its TOML template, choose a file or drop a single `.toml` file in the import area, preview, then apply. The required tables are `[colors.primary]` (`background`, `foreground`) and `[colors.normal]` (eight ANSI colors), using quoted six-digit hex colors. Terminal configuration imports are not followed; additional color tables such as `[colors.bright]` do not affect flowcharts. The theme background is used to derive node colors, not to change the DSH interface background.
 
 ### Color and layout controls in fullscreen
 

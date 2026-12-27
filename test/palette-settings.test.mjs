@@ -49,9 +49,19 @@ test('palette settings drafts are staged across themes and only Apply persists',
   }
   function button(label){const b=all(tree,n=>n.type==='button'&&n.children.join('')===label)[0];assert.ok(b,label);return b;}
   function click(label){button(label).props.onClick();draw();}
+  function fileInput(){return all(tree,n=>n.type==='input'&&n.props.type==='file')[0];}
+  function dropzone(){return all(tree,n=>n.props.className==='mms-palette-file')[0];}
+  function drag(handler, files, types=['Files']){
+    const event={dataTransfer:{types,files,dropEffect:'none'},prevented:false,stopped:false,
+      preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}};
+    const pending=dropzone().props[handler](event);
+    draw();
+    return {event,pending};
+  }
+  function file(text,name='theme.toml',size=text.length){return {name,size,text:async()=>text};}
   async function importFile(text,name='theme.toml',size=text.length){
-    const input=all(tree,n=>n.type==='input'&&n.props.type==='file')[0];
-    assert.ok(input);const target={files:[{name,size,text:async()=>text}],value:name};
+    const input=fileInput();
+    assert.ok(input);const target={files:[file(text,name,size)],value:name};
     const result=input.props.onChange({target}); draw();
     assert.equal(button('应用配色').props.disabled,true);
     await result; draw();
@@ -60,8 +70,38 @@ test('palette settings drafts are staged across themes and only Apply persists',
   draw();
   assert.equal(button('应用配色').props.disabled,true);
   assert.equal(all(tree,n=>n.type==='input'&&n.props.type==='color').length,0);
+  assert.equal(fileInput().props.hidden,true);
+  assert.equal(fileInput().props.accept,'.toml');
+  assert.ok(button('选择文件').props.className.includes('mms-pref-action'));
+  let chooserClicks=0;
+  fileInput().props.ref.current={click(){chooserClicks++;}};
+  click('选择文件');
+  assert.equal(chooserClicks,1);
   const light=P.templateToml('light'), dark=P.templateToml('dark');
-  await importFile(light);
+  // Only file drags are consumed, including transitions across child elements.
+  assert.equal(drag('onDragOver',[],['text/plain']).event.prevented,false);
+  assert.equal(drag('onDragEnter',[]).event.prevented,true);
+  assert.equal(dropzone().props['data-dragging'],'true');
+  drag('onDragEnter',[]);
+  assert.equal(drag('onDragOver',[]).event.dataTransfer.dropEffect,'copy');
+  drag('onDragLeave',[]);
+  assert.equal(dropzone().props['data-dragging'],'true');
+  drag('onDragLeave',[]);
+  assert.equal(dropzone().props['data-dragging'],undefined);
+  drag('onDragEnter',[]);
+  const multi=drag('onDrop',[file(light),file(dark)]);
+  await multi.pending;draw();
+  assert.equal(multi.event.prevented,true);
+  assert.equal(multi.event.stopped,true);
+  assert.equal(dropzone().props['data-dragging'],undefined);
+  assert.equal(button('应用配色').props.disabled,true);
+  assert.ok(all(tree,n=>n.props.role==='alert').length);
+  const dropped=drag('onDrop',[file(light,'dragged.toml')]);
+  assert.equal(dropped.event.prevented,true);
+  assert.equal(button('选择文件').props.disabled,true);
+  assert.equal(drag('onDragOver',[]).event.dataTransfer.dropEffect,'none');
+  await dropped.pending;draw();
+  assert.ok(all(tree,n=>n.props.role==='status'&&n.children.includes('dragged.toml')).length);
   assert.equal(button('应用配色').props.disabled,false);
   assert.equal(writes,0);
   click('深色');

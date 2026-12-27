@@ -38,9 +38,12 @@
       var [files, setFiles] = React.useState({});
       var [error, setError] = React.useState('');
       var [reading, setReading] = React.useState(false);
+      var [dragging, setDragging] = React.useState(false);
       var [confirm, setConfirm] = React.useState('');
       var [conflict, setConflict] = React.useState(false);
       var readId = React.useRef(0);
+      var fileInput = React.useRef(null);
+      var dragDepth = React.useRef(0);
       var redraw = React.useState(0)[1];
       React.useEffect(function () { return MMS.theme.subscribe(function () { redraw(function (n) { return n+1; }); }); }, []);
       var savedKey = P.key(app.config.flowPalette);
@@ -49,6 +52,7 @@
         readId.current++;
         setBaseline(P.key(value)); setDraft(P.full(value)); setFiles({});
         setError(''); setReading(false); setConflict(false); setConfirm('');
+        clearDrag();
       }
       React.useEffect(function () {
         if (savedKey !== baseline) {
@@ -67,10 +71,50 @@
         close: requestClose,
         reset: function () { if (changed || reading) setConfirm('reset'); else resetAll(); }
       };
-      async function importFile(event) {
-        var input = event.target, file = input.files && input.files[0];
+      function clearDrag() {
+        dragDepth.current = 0;
+        setDragging(false);
+      }
+      function fileDrag(event) {
+        var transfer = event.dataTransfer;
+        return transfer && (Array.from(transfer.types || []).includes('Files') ||
+          Array.from(transfer.items || []).some(function (item) { return item.kind === 'file'; }) ||
+          (transfer.files && transfer.files.length));
+      }
+      function dragEnter(event) {
+        if (!fileDrag(event)) return;
+        event.preventDefault(); event.stopPropagation();
+        dragDepth.current++;
+        if (!reading) setDragging(true);
+      }
+      function dragOver(event) {
+        if (!fileDrag(event)) return;
+        event.preventDefault(); event.stopPropagation();
+        event.dataTransfer.dropEffect = reading ? 'none' : 'copy';
+        if (!reading) setDragging(true);
+      }
+      function dragLeave(event) {
+        if (!dragDepth.current && !dragging && !fileDrag(event)) return;
+        event.stopPropagation();
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (!dragDepth.current) setDragging(false);
+      }
+      function dropFile(event) {
+        if (!fileDrag(event)) { clearDrag(); return; }
+        event.preventDefault(); event.stopPropagation();
+        clearDrag();
+        return importFiles(event.dataTransfer.files);
+      }
+      function importFile(event) {
+        var input = event.target, selected = Array.from(input.files || []);
         input.value = '';
-        if (!file) return;
+        return importFiles(selected);
+      }
+      async function importFiles(selected) {
+        if (reading || !selected || !selected.length) return;
+        if (selected.length !== 1) { setError('每次只能导入一个 .toml 主题文件'); return; }
+        var file = selected[0];
+        clearDrag();
         var target = theme, id = ++readId.current;
         setError(''); setReading(true);
         try {
@@ -118,8 +162,13 @@
         h('div', {className: 'mms-palette-layout'},
           h('div', {className: 'mms-palette-import'},
             h('p', {className:'mms-pref-usage'}, '导入 Alacritty 风格的独立 TOML 色板，自动生成整套流程图配色。'),
-            h('label', {className:'mms-palette-file'}, '导入主题文件 (.toml)',
-              h('input', {type:'file', accept:'.toml', disabled:reading, 'aria-label':'导入主题文件', onChange:importFile})),
+            h('div', {className:'mms-palette-file', role:'group', 'aria-label':'导入主题文件',
+              'data-dragging': dragging && !reading ? 'true' : undefined, 'aria-busy': reading,
+              onDragEnter:dragEnter, onDragOver:dragOver, onDragLeave:dragLeave, onDrop:dropFile},
+              h('input', {type:'file', ref:fileInput, className:'mms-palette-file-input', hidden:true, accept:'.toml', disabled:reading, 'aria-label':'导入主题文件', onChange:importFile}),
+              h('span', {className:'mms-palette-drop-title'}, dragging && !reading ? '松开以导入主题' : '将 TOML 文件拖到这里'),
+              button('选择文件',function(){if(fileInput.current) fileInput.current.click();},reading),
+              h('small', {className:'mms-pref-usage'}, '.toml · 最大 64 KiB')),
             h('p', {role:'status', className:'mms-palette-filename'}, reading ? '正在读取主题…' : files[theme] || (custom ? '已自定义' : '内置配色')),
             h('div', {className:'mms-pref-actions'},
               button('下载 TOML 模板',function(){
