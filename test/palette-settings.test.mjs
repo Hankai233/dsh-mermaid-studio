@@ -20,6 +20,11 @@ test('palette settings drafts are staged across themes and only Apply persists',
       if (!Object.hasOwn(slots,index)) slots[index] = typeof initial === 'function' ? initial() : initial;
       return [slots[index],v=>{slots[index]=typeof v==='function'?v(slots[index]):v;}];
     },
+    useRef(initial){
+      const index = current++;
+      if (!Object.hasOwn(slots,index)) slots[index] = {current:initial};
+      return slots[index];
+    },
     useEffect(fn,deps){
       const i=current++;
       if(!slots[i]||deps.some((d,j)=>d!==slots[i][j])){slots[i]=deps;effects.push(fn);}
@@ -44,24 +49,32 @@ test('palette settings drafts are staged across themes and only Apply persists',
   }
   function button(label){const b=all(tree,n=>n.type==='button'&&n.children.join('')===label)[0];assert.ok(b,label);return b;}
   function click(label){button(label).props.onClick();draw();}
-  function fill(label,value){
-    const input=all(tree,n=>n.type==='input'&&n.props['aria-label']===label)[0];
-    assert.ok(input,label);input.props.onChange({target:{value}});draw();
+  async function importFile(text,name='theme.toml',size=text.length){
+    const input=all(tree,n=>n.type==='input'&&n.props.type==='file')[0];
+    assert.ok(input);const target={files:[{name,size,text:async()=>text}],value:name};
+    const result=input.props.onChange({target}); draw();
+    assert.equal(button('应用配色').props.disabled,true);
+    await result; draw();
+    assert.equal(target.value,'');
   }
   draw();
   assert.equal(button('应用配色').props.disabled,true);
-  fill('浅色 · 判断 · 填充','#fff4cc');
-  fill('浅色 · 判断 · 边框','#986000');
-  fill('浅色 · 判断 · 文字','#593500');
+  assert.equal(all(tree,n=>n.type==='input'&&n.props.type==='color').length,0);
+  const light=P.templateToml('light'), dark=P.templateToml('dark');
+  await importFile(light);
+  assert.equal(button('应用配色').props.disabled,false);
   assert.equal(writes,0);
   click('深色');
-  fill('深色 · 判断 · 边框','red');
+  await importFile('[colors.normal]\nred = "invalid"');
   assert.equal(button('应用配色').props.disabled,true);
-  click('浅色 · 当前使用');
-  assert.equal(button('应用配色').props.disabled,true,'invalid other theme blocks Apply');
-  click('深色');
-  const restore=all(tree,n=>n.type==='button'&&n.children.join('')==='恢复')[1];
-  restore.props.onClick();draw();
+  assert.ok(all(tree,n=>n.props.role==='alert').length);
+  await importFile(dark,'theme.txt');
+  assert.equal(button('应用配色').props.disabled,true);
+  await importFile(dark,'theme.toml',P.maxThemeSize+1);
+  assert.equal(button('应用配色').props.disabled,true);
+  await importFile(dark);
+  assert.equal(button('应用配色').props.disabled,false);
+  click('恢复当前主题');
   assert.equal(button('应用配色').props.disabled,false);
   props.api.current.close();draw();
   assert.ok(button('放弃修改'));
@@ -71,6 +84,6 @@ test('palette settings drafts are staged across themes and only Apply persists',
   click('应用配色');
   assert.equal(writes,1);
   assert.equal(closed,1);
-  assert.equal(app.config.flowPalette.light.check.fill,'#FFF4CC');
+  assert.equal(P.key(app.config.flowPalette,'light'),P.key({version:1,light:P.fromToml(light,'light')},'light'));
   assert.equal(app.config.flowPalette.dark,undefined);
 });

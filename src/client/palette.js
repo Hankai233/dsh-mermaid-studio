@@ -134,8 +134,78 @@
     return { errors: errors, warnings: warnings };
   }
 
+  // Standalone Alacritty-style theme files: only single-line quoted strings
+  // in [colors.*] tables. No imports, arbitrary configuration or evaluation.
+  var ansiNames = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
+  var maxThemeSize = 64 * 1024;
+  function parseToml(text) {
+    if (typeof text !== 'string' || text.length > maxThemeSize) throw Error('主题文件不能超过 64 KiB');
+    var tables = Object.create(null), table;
+    text.replace(/^\uFEFF/, '').split(/\r?\n/).forEach(function (line, i) {
+      var value = line.trim();
+      if (!value || value.startsWith('#')) return;
+      var header = /^\[\s*(colors\.[a-zA-Z0-9_-]+)\s*\]\s*(?:#.*)?$/.exec(value);
+      if (header) {
+        var section = header[1];
+        if (Object.hasOwn(tables, section)) throw Error('第 ' + (i+1) + ' 行：重复的表 ' + section);
+        table = tables[section] = Object.create(null);
+        return;
+      }
+      var pair = /^([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(value);
+      if (!table || !pair) throw Error('第 ' + (i+1) + ' 行：仅支持 [colors.*] 表及单行引号字符串');
+      var name = pair[1];
+      if (Object.hasOwn(table, name)) throw Error('第 ' + (i+1) + ' 行：重复的键 ' + name);
+      table[name] = pair[2] === undefined ? pair[3] : pair[2];
+    });
+    function get(section, name) {
+      var raw = tables[section] && tables[section][name];
+      if (raw === undefined) throw Error('缺少 [' + section + '] 的 ' + name);
+      var color = hex(raw.replace(/^0x/i, '#'));
+      if (!color) throw Error('[' + section + '] 的 ' + name + ' 必须是 #RRGGBB 或 0xRRGGBB');
+      return color;
+    }
+    var normal = {};
+    ansiNames.forEach(function (name) { normal[name] = get('colors.normal', name); });
+    return { background: get('colors.primary', 'background'), foreground: get('colors.primary', 'foreground'), normal: normal };
+  }
+  function blend(a, b, amount) {
+    return '#' + [1, 3, 5].map(function (i) {
+      var x = parseInt(a.slice(i, i+2), 16), y = parseInt(b.slice(i, i+2), 16);
+      return Math.round(x + (y-x)*amount).toString(16).padStart(2, '0');
+    }).join('').toUpperCase();
+  }
+  function ensureContrast(color, background, minimum) {
+    if (contrast(color, background) >= minimum) return color;
+    var end = contrast('#000000', background) >= contrast('#FFFFFF', background) ? '#000000' : '#FFFFFF';
+    for (var i=1; i<=20; i++) {
+      var candidate = blend(color, end, i/20);
+      if (contrast(candidate, background) >= minimum) return candidate;
+    }
+    return end;
+  }
+  function fromToml(text, theme) {
+    var scheme = parseToml(text), bg = scheme.background, fg = scheme.foreground, normal = scheme.normal;
+    var accents = { input: normal.blue, work: normal.green, check: normal.magenta, output: normal.yellow,
+      end: normal.cyan, error: normal.red, aux: contrast(normal.black,bg) > contrast(normal.white,bg) ? normal.black : normal.white };
+    var result = {};
+    roles.forEach(function (role) {
+      var accent = accents[role], fill = blend(bg, accent, .16);
+      result[role] = { fill: fill, stroke: ensureContrast(accent, fill, 3), text: ensureContrast(fg, fill, 4.5) };
+    });
+    result.line = ensureContrast(fg, themeKey(theme) === 'dark' ? '#202124' : '#FFFFFF', 3);
+    return result;
+  }
+  function templateToml(theme) {
+    var dark = themeKey(theme) === 'dark';
+    var normal = dark ? ['#45475A','#F38BA8','#A6E3A1','#F9E2AF','#89B4FA','#CBA6F7','#94E2D5','#CDD6F4']
+      : ['#343A40','#A63245','#24744E','#9D650A','#3266A8','#7952A6','#227987','#E8EBF0'];
+    return '# Mermaid Studio / Alacritty-style color scheme\n[colors.primary]\nbackground = "' +
+      (dark ? '#1E1E2E' : '#FFFFFF') + '"\nforeground = "' + (dark ? '#CDD6F4' : '#303846') +
+      '"\n\n[colors.normal]\n' + ansiNames.map(function (name, i) { return name + ' = "' + normal[i] + '"'; }).join('\n') + '\n';
+  }
+
   MMS.palette = { themes, roles, fields, labels, themeLabels, fieldLabels, defaults, tuples,
-    hex, contrast, themeKey, resolve, full, compact, key, validate,
+    hex, contrast, themeKey, resolve, full, compact, key, validate, fromToml, templateToml, maxThemeSize,
     unknownVersion: function (value) { return value != null && own(value, 'version') !== 1; },
     isFlow: function (source) { return /^[ \t]*(?:flowchart|graph)\b/im.test(source); } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

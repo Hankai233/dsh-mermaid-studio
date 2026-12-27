@@ -42,7 +42,7 @@
               h('small',null,app.config.flowPaletteUnknown ? '内置 · 配色版本不支持' : app.config.flowPalette && app.config.flowPalette[theme] ? '已自定义' : '内置')),
             h('button',{type:'button',className:'mms-btn mms-pref-action mms-palette-entry',ref:paletteTrigger,'aria-expanded':paletteOpen,'aria-controls':'mms-flow-palette-panel',onClick:function(){
               if(paletteOpen && paletteApi.current) paletteApi.current.close(); else setPaletteOpen(true);
-            }}, MMS.palette.roles.map(function(role){return h('span',{key:role,className:'mms-palette-dot',style:{background:colors[role].fill,borderColor:colors[role].stroke}});}),paletteOpen?'收起':'编辑'));
+            }}, MMS.palette.roles.map(function(role){return h('span',{key:role,className:'mms-palette-dot',style:{background:colors[role].fill,borderColor:colors[role].stroke}});}),paletteOpen?'收起':'主题'));
         }
         var [usage, setUsage] = React.useState(null);
         var [confirm, setConfirm] = React.useState('');

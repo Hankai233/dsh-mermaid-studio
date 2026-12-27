@@ -90,6 +90,7 @@
 | 2026-12-27 | 发布 | 准备 0.4.4，交付 DSH 0.4.0-rc.1 兼容性 | `v0.4.4` |
 | 2026-12-27 | 文档 | 补充流程图自定义配色设计与验收清单 | — |
 | 2026-12-27 | 新增 / 测试 | dev 分支实现深浅色自定义流程图配色，并确立测试后经用户确认才合并 main 的流程 | — |
+| 2026-12-27 | 变更 / 测试 | 配色设置简化为 TOML 主题导入、模板下载和整体预览 | — |
 
 ## [未发布]
 
@@ -100,10 +101,12 @@
 ### 变更
 
 - 2026-12-27 · 约定所有改动先在 dev 实现和测试，用户明确确认后才合并 main。（`AGENTS.md`）
+- 2026-12-27 · 用 Alacritty 风格的 TOML 主题导入、模板下载和整套色板预览取代逐节点角色编辑；浅深主题独立保存，自动推导节点颜色并校正对比度，保留已有色板兼容性。（`src/client/palette.js`、`src/client/palette-settings.js`、`src/client/export.js`）
 
 ### 测试
 
 - 2026-12-27 · 补充色板规范化、草稿与冲突单测，Chromium 验证零重渲染、双窗口同步、320 px 面板和 500 节点换色；记录实机待验项。（`test/custom-palette.test.mjs`、`test/palette-settings.test.mjs`、`docs/custom-colors-validation.md`）
+- 2026-12-27 · 增加 TOML 色板解析、非法文件、自动对比度及独立导入草稿回归。（`test/custom-palette.test.mjs`、`test/palette-settings.test.mjs`）
 
 ### 文档
 

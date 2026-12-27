@@ -4,9 +4,9 @@
   var MMS = g.__MMS__, P = MMS.palette;
   MMS.createPaletteSettings = function (React, app) {
     var h = React.createElement;
-    var names = P.roles.concat('line');
+
     var labels = { input: '读取配置', check: '校验通过？', work: '执行任务', error: '报告错误', output: '导出结果', aux: '日志', end: '完成' };
-    function sample(theme, colors, role) {
+    function sample(theme, colors) {
       var bg = theme === 'dark' ? '#202124' : '#FFFFFF';
       var line = colors.line;
       var positions = { input: [110, 30], check: [110, 88], work: [110, 145], error: [219, 145], output: [110, 200], aux: [219, 200], end: [110, 255] };
@@ -18,13 +18,13 @@
         })
       ];
       Object.keys(positions).forEach(function (r) {
-        var x = positions[r][0], y = positions[r][1], c = colors[r], selected = r === role;
+        var x = positions[r][0], y = positions[r][1], c = colors[r];
         elements.push(h('g', {key: r},
-          r === 'check' ? h('polygon', { points: x+','+(y-25)+' '+(x+51)+','+y+' '+x+','+(y+25)+' '+(x-51)+','+y, fill: c.fill, stroke: c.stroke, strokeWidth: selected ? 2.5 : 1.5 })
-            : h('rect', { x: x-47, y: y-16, width: 94, height: 32, rx: 7, fill: c.fill, stroke: c.stroke, strokeWidth: selected ? 2.5 : 1.5 }),
+          r === 'check' ? h('polygon', { points: x+','+(y-25)+' '+(x+51)+','+y+' '+x+','+(y+25)+' '+(x-51)+','+y, fill: c.fill, stroke: c.stroke, strokeWidth: 1.5 })
+            : h('rect', { x: x-47, y: y-16, width: 94, height: 32, rx: 7, fill: c.fill, stroke: c.stroke, strokeWidth: 1.5 }),
           h('text', { x: x, y: y+4, fill: c.text, textAnchor: 'middle', fontSize: 11 }, labels[r])));
       });
-      var group = colors[role === 'line' ? 'aux' : role].stroke;
+      var group = colors.aux.stroke;
       elements.push(h('rect', { key: 'group', x: 52, y: 282, width: 176, height: 29, rx: 10, fill: group, fillOpacity: theme === 'dark' ? .085 : .065, stroke: group, strokeOpacity: .55 }),
         h('text', { key: 'group-label', x: 140, y: 300, textAnchor: 'middle', fontSize: 10, fill: theme === 'dark' ? '#eee' : '#333' }, '同类分组框'));
       return h('svg', { viewBox: '0 0 280 322', role: 'img', 'aria-label': P.themeLabels[theme] + '七类流程图节点、连线和分组预览' }, elements);
@@ -33,139 +33,105 @@
     return function PaletteSettings(props) {
       var current = P.themeKey(app.theme());
       var [theme, setTheme] = React.useState(current);
-      var [role, setRole] = React.useState('check');
       var [baseline, setBaseline] = React.useState(P.key(app.config.flowPalette));
       var [draft, setDraft] = React.useState(function () { return P.full(app.config.flowPalette); });
-      var [raw, setRaw] = React.useState({});
+      var [files, setFiles] = React.useState({});
+      var [error, setError] = React.useState('');
+      var [reading, setReading] = React.useState(false);
       var [confirm, setConfirm] = React.useState('');
       var [conflict, setConflict] = React.useState(false);
-      var [destination, setDestination] = React.useState(null);
+      var readId = React.useRef(0);
       var redraw = React.useState(0)[1];
       React.useEffect(function () { return MMS.theme.subscribe(function () { redraw(function (n) { return n+1; }); }); }, []);
       var savedKey = P.key(app.config.flowPalette);
-      var changed = JSON.stringify(P.compact(draft, true)) !== baseline || Object.keys(raw).length > 0;
+      var changed = P.key(draft) !== baseline;
       function load(value) {
-        setBaseline(P.key(value)); setDraft(P.full(value)); setRaw({}); setConflict(false); setConfirm('');
+        readId.current++;
+        setBaseline(P.key(value)); setDraft(P.full(value)); setFiles({});
+        setError(''); setReading(false); setConflict(false); setConfirm('');
       }
       React.useEffect(function () {
         if (savedKey !== baseline) {
-          if (!changed) load(app.config.flowPalette);
+          if (!changed && !reading) load(app.config.flowPalette);
           else setConflict(true);
         } else setConflict(false);
-      }, [savedKey, baseline, changed]);
+      }, [savedKey, baseline, changed, reading]);
       React.useEffect(function () {
-        if (!destination) return;
-        var element = g.document.getElementById(destination);
-        if (element) element.focus();
-        setDestination(null);
-      }, [theme, role, destination]);
-      React.useEffect(function () {
-        return function () { props.api.current = null; };
+        return function () { readId.current++; props.api.current = null; };
       }, []);
       function requestClose() {
-        if (changed) setConfirm('close'); else props.close();
+        if (changed || reading) setConfirm('close'); else props.close();
       }
-      function resetAll() {
-        load(null);
-        props.reset();
-      }
+      function resetAll() { load(null); props.reset(); }
       props.api.current = {
         close: requestClose,
-        reset: function () { if (changed) setConfirm('reset'); else resetAll(); }
+        reset: function () { if (changed || reading) setConfirm('reset'); else resetAll(); }
       };
-      function id(t, r, f) { return 'mms-palette-' + t + '-' + r + '-' + f; }
-      function get(t, r, f) { return r === 'line' ? draft[t].line : draft[t][r][f]; }
-      function update(r, f, value) {
-        var fieldId = id(theme, r, f), color = P.hex(value);
-        setRaw(function (old) {
-          var next = { ...old };
-          if (color) delete next[fieldId]; else next[fieldId] = { theme: theme, role: r, field: f, value: value };
-          return next;
-        });
-        if (color) setDraft(function (old) {
-          var next = { ...old[theme] };
-          if (r === 'line') next.line = color;
-          else next[r] = { ...next[r], [f]: color };
-          return { ...old, [theme]: next };
-        });
+      async function importFile(event) {
+        var input = event.target, file = input.files && input.files[0];
+        input.value = '';
+        if (!file) return;
+        var target = theme, id = ++readId.current;
+        setError(''); setReading(true);
+        try {
+          if (!/\.toml$/i.test(file.name)) throw Error('请选择 .toml 主题文件');
+          if (file.size > P.maxThemeSize) throw Error('主题文件不能超过 64 KiB');
+          var colors = P.fromToml(await file.text(), target);
+          if (readId.current !== id) return;
+          setDraft(function (old) { return { ...old, [target]: colors }; });
+          setFiles(function (old) { return { ...old, [target]: file.name }; });
+        } catch (e) {
+          if (readId.current === id) setError(e.message || '无法读取主题文件');
+        } finally {
+          if (readId.current === id) setReading(false);
+        }
       }
-      function restore(r, field) {
-        var targets = r ? [r] : names;
-        setDraft(function (old) {
-          var next = { ...old[theme] };
-          targets.forEach(function (name) {
-            if (name === 'line') next.line = P.defaults[theme].line;
-            else if (field) next[name] = { ...next[name], [field]: P.defaults[theme][name][field] };
-            else next[name] = { ...P.defaults[theme][name] };
-          });
-          return { ...old, [theme]: next };
-        });
-        setRaw(function (old) {
-          var next = { ...old };
-          targets.forEach(function (name) {
-            (name === 'line' ? ['line'] : field ? [field] : P.fields).forEach(function (f) { delete next[id(theme, name, f)]; });
-          });
-          return next;
-        });
+      function restore() {
+        setDraft(function (old) { return { ...old, [theme]: P.resolve(null, theme) }; });
+        setFiles(function (old) { var next = { ...old }; delete next[theme]; return next; });
+        setError('');
       }
-      var validation = P.validate(draft);
-      var invalid = Object.values(raw).map(function (e) { return { ...e, message: P.themeLabels[e.theme] + ' · ' + P.labels[e.role] + ' · ' + P.fieldLabels[e.field] + '：请输入 6 位十六进制颜色，如 #FFF4CC' }; });
-      var errors = invalid.concat(validation.errors);
       function apply(overwrite) {
-        if (!changed || errors.length) return;
+        if (!changed || reading || error) return;
         var result = app.preferences.setFlowPalette(draft, baseline, overwrite);
         if (result.conflict) { setConflict(true); setConfirm('conflict'); return; }
-        if (result.invalid) return;
+        if (result.invalid) { setError('主题校验失败，请重新导入'); return; }
         load(app.config.flowPalette);
         props.feedback(result.saved ? '配色已保存' : '配色仅本窗口有效');
         props.close();
       }
-      function button(label, fn, disabled, primary, ariaLabel) {
-        return h('button', { type: 'button', className: 'mms-btn mms-pref-action' + (primary ? ' mms-pref-primary' : ''), disabled: !!disabled, onClick: fn, 'aria-label': ariaLabel }, label);
+      function button(label, fn, disabled, primary) {
+        return h('button', { type: 'button', className: 'mms-btn mms-pref-action' + (primary ? ' mms-pref-primary' : ''), disabled: !!disabled, onClick: fn }, label);
       }
-      function jump(e) {
-        setTheme(e.theme); setRole(e.role); setDestination(id(e.theme,e.role,e.field));
-      }
-      var colors = P.resolve(draft, theme, true);
-      function roleChanged(name) {
-        return name === 'line' ? colors.line !== P.defaults[theme].line : P.fields.some(function (f) { return colors[name][f] !== P.defaults[theme][name][f]; });
-      }
-      function roleLabel(name) { return P.labels[name] + (roleChanged(name) ? ' · 已修改' : ''); }
+      var colors = P.resolve(draft, theme);
+      var custom = P.key(draft, theme) !== P.key(null, theme);
       return h('section', { className: 'mms-pref-group mms-palette-panel', id: 'mms-flow-palette-panel', 'aria-label': '流程图配色', onKeyDown: function (event) {
         if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); event.preventDefault(); requestClose(); }
       } },
         h('div', { className: 'mms-palette-heading' }, h('h3', null, '流程图配色'), button('收起', requestClose)),
-        h('div', { className: 'mms-pref-actions', role: 'group', 'aria-label': '编辑主题' }, P.themes.map(function (t) {
-          return h('button', { key:t, type:'button', className:'mms-btn mms-pref-action', 'aria-pressed': theme===t, onClick:function(){setTheme(t);} }, P.themeLabels[t] + (t===current ? ' · 当前使用' : ''));
+        h('div', { className: 'mms-pref-actions', role: 'group', 'aria-label': '导入目标主题' }, P.themes.map(function (t) {
+          return h('button', { key:t, type:'button', className:'mms-btn mms-pref-action', disabled:reading, 'aria-pressed': theme===t, onClick:function(){setTheme(t);setError('');} }, P.themeLabels[t] + (t===current ? ' · 当前使用' : ''));
         })),
         app.config.flowPaletteUnknown && h('p', { role: 'status' }, '已忽略不支持版本的配色，其他偏好保持不变。'),
         !app.config.autoColors && h('p', { className: 'mms-pref-usage' }, '仅对已开启自动配色的流程图生效。'),
-        conflict && h('div', { className:'mms-pref-confirm', role:'status' }, '配色已在其他窗口更改。', h('div', { className:'mms-pref-actions' }, button('载入新版', function(){load(app.preferences.latestPalette());}), button('用草稿覆盖', function(){setConfirm('conflict');}, !!errors.length))),
+        conflict && h('div', { className:'mms-pref-confirm', role:'status' }, '配色已在其他窗口更改。', h('div', { className:'mms-pref-actions' }, button('载入新版', function(){load(app.preferences.latestPalette());}), button('用草稿覆盖', function(){setConfirm('conflict');}, reading||!!error))),
         h('div', {className: 'mms-palette-layout'},
-          h('div', {className: 'mms-palette-edit'},
-            h('div', {className:'mms-palette-roles', role:'group', 'aria-label':'节点角色'}, names.map(function(name){
-              var c = colors[name];
-              return h('button', {key:name, type:'button', 'aria-pressed':role===name, onClick:function(){setRole(name);}}, h('span', {className:'mms-palette-swatch', style: name==='line'?{background:c}:{background:c.fill,borderColor:c.stroke,color:c.text}}, name==='line'?'':'Aa'), roleLabel(name));
-            })),
-            h('label', {className:'mms-palette-role-select'}, '角色', h('select', {value:role, onChange:function(e){setRole(e.target.value);}}, names.map(function(n){return h('option',{key:n,value:n},roleLabel(n));}))),
-            h('h4',null,P.labels[role]),
-            (role === 'line' ? ['line'] : P.fields).map(function (f) {
-              var fieldId = id(theme, role, f), name = P.themeLabels[theme]+' · '+P.labels[role]+' · '+P.fieldLabels[f];
-              var value = get(theme, role, f), err = errors.find(function(e){ return e.theme===theme && e.role===role && e.field===f; });
-              return h('div',{key:f,className:'mms-palette-field'},
-                h('label',{htmlFor:fieldId},P.fieldLabels[f]),
-                h('input',{type:'color',value:value,'aria-label':name+'取色器',onChange:function(e){update(role,f,e.target.value);}}),
-                h('input',{type:'text',id:fieldId,value:raw[fieldId]?raw[fieldId].value:value, 'aria-label':name,'aria-invalid':!!err,'aria-describedby':err?fieldId+'-error':undefined,spellCheck:false, onChange:function(e){update(role,f,e.target.value);}}),
-                button('恢复',function(){restore(role,f);},false,false,'恢复 '+name),
-                err && h('small',{id:fieldId+'-error',className:'mms-palette-error'},err.message));
-            }),
-            role !== 'line' && h('p',{className:'mms-pref-usage'},'边框色也会影响同类分组。')),
-          h('div',{className:'mms-palette-preview'},sample(theme, colors,role),h('small',{className:'mms-pref-usage'},'示例仅预览草稿，不更改对话图表。'))),
-        errors.length > 0 && h('div',{className:'mms-palette-error',role:'alert'},'请修正配色后应用：',errors.map(function(e,i){return h('div',{key:i},button(e.message,function(){if(e.theme)jump(e);}));})),
-        validation.warnings.map(function(e,i){return h('p',{key:i,className:'mms-pref-usage'},e.message);}),
+          h('div', {className: 'mms-palette-import'},
+            h('p', {className:'mms-pref-usage'}, '导入 Alacritty 风格的独立 TOML 色板，自动生成整套流程图配色。'),
+            h('label', {className:'mms-palette-file'}, '导入主题文件 (.toml)',
+              h('input', {type:'file', accept:'.toml', disabled:reading, 'aria-label':'导入主题文件', onChange:importFile})),
+            h('p', {role:'status', className:'mms-palette-filename'}, reading ? '正在读取主题…' : files[theme] || (custom ? '已自定义' : '内置配色')),
+            h('div', {className:'mms-pref-actions'},
+              button('下载 TOML 模板',function(){
+                try { app.exporter.downloadPaletteTemplate(theme); }
+                catch (e) { props.feedback('模板下载失败，请重试'); }
+              }),
+              button('恢复当前主题', restore, reading || (!custom && !error))),
+            error && h('p',{className:'mms-palette-error',role:'alert'},error)),
+          h('div',{className:'mms-palette-preview'},sample(theme, colors),h('small',{className:'mms-pref-usage'},'预览 · 应用后才会更新对话图表。'))),
         confirm && h('div',{className:'mms-pref-confirm',role:'group','aria-label':'确认配色操作'},h('p',null,confirm==='conflict'?'覆盖其他窗口保存的新配色？':'未应用的配色草稿将丢弃。'),
-          h('div',{className:'mms-pref-actions'},button('继续编辑',function(){setConfirm('');}),button(confirm==='conflict'?'确认覆盖':'放弃修改',function(){if(confirm==='conflict')apply(true);else if(confirm==='reset')resetAll();else props.close();},confirm==='conflict'&&!!errors.length,true))),
-        h('div',{className:'mms-pref-actions'},button('恢复此角色',function(){restore(role);}),button('恢复当前主题',function(){restore();}),button('取消',props.close),button('应用配色',function(){if(conflict)setConfirm('conflict');else apply(false);},!changed||!!errors.length,true)));
+          h('div',{className:'mms-pref-actions'},button('继续编辑',function(){setConfirm('');}),button(confirm==='conflict'?'确认覆盖':'放弃修改',function(){if(confirm==='conflict')apply(true);else if(confirm==='reset')resetAll();else {readId.current++;props.close();}},confirm==='conflict'&&(reading||!!error),true))),
+        h('div',{className:'mms-pref-actions'},button('取消',requestClose),button('应用配色',function(){if(conflict)setConfirm('conflict');else apply(false);},!changed||reading||!!error,true)));
     };
   };
 })(globalThis);

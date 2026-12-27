@@ -41,6 +41,30 @@ test('default palettes, sparse uppercase normalization, role fallback and own-pr
   assert.ok(p.validate({version:1,light:{line:'#FFFFFF'}}).warnings.length);
 });
 
+test('TOML terminal palettes map accents to readable semantic colors and reject invalid files', async () => {
+  const {api:{palette:p}} = await load();
+  for (const theme of ['light','dark']) {
+    const template=p.templateToml(theme);
+    const colors=p.fromToml('\uFEFF'+template.replace(/\n/g,'\r\n')+'\r\n[colors.bright]\r\nred = "#FFFFFF" # optional\r\n',theme);
+    assert.equal(p.validate({version:1,[theme]:colors}).errors.length,0);
+    assert.equal(p.validate({version:1,[theme]:colors}).warnings.length,0);
+    assert.notEqual(colors.input.fill,colors.error.fill);
+    assert.deepEqual(copy(colors),copy(p.fromToml(template.replace(/"#/g,"'0x").replace(/"\n/g,"'\n"),theme)));
+    assert.throws(()=>p.fromToml(template.replace(/red = "[^"]+"/,'red = "url(evil)"'),theme),/red/);
+    assert.throws(()=>p.fromToml(template.replace(/blue = "[^"]+"\n/,''),theme),/blue/);
+    assert.throws(()=>p.fromToml(template+'red = "#123456"\n',theme),/重复/);
+    assert.throws(()=>p.fromToml(template+'\n[colors.normal]\n',theme),/重复/);
+    assert.throws(()=>p.fromToml('import = ["secret.toml"]\n'+template,theme),/第 1 行/);
+    assert.throws(()=>p.fromToml(' '.repeat(p.maxThemeSize+1),theme),/64 KiB/);
+    const lowContrast=template.replace(/#[0-9A-F]{6}/g,'#777777');
+    const resolved=p.fromToml(lowContrast,theme);
+    for (const r of p.roles) {
+      assert.ok(p.contrast(resolved[r].fill,resolved[r].stroke)>=3);
+      assert.ok(p.contrast(resolved[r].fill,resolved[r].text)>=4.5);
+    }
+  }
+});
+
 test('one atomic save merges other settings, no-op events compare by value, no palette host lock', async () => {
   const t = await load(), {api, events, inject, store} = t;
   inject({fontSize:18,flowPalette:{version:9}});

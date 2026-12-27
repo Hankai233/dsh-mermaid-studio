@@ -301,6 +301,10 @@
       makePng: makePng,
       downloadPng: downloadPng,
       serializeSvg: serializeSvg,
+      downloadPaletteTemplate: function (theme) {
+        theme = MMS.palette.themeKey(theme);
+        download(new Blob([MMS.palette.templateToml(theme)], { type: 'text/plain;charset=utf-8' }), 'mermaid-' + theme + '.toml');
+      },
       downloadSource: function (source, hash) {
         download(new Blob([source], { type: 'text/plain;charset=utf-8' }), filename('mmd', hash));
       },
