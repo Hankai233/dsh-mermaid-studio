@@ -17,3 +17,6 @@ qa/
 
 # Diagnostic dumps
 mms-audit-*.json
+
+# Local design documents
+/docs/design/

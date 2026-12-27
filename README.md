@@ -75,7 +75,7 @@ DeepSeek Harness 插件：对话里的 mermaid 围栏直接渲染成图。图能
 
 ## 部署
 
-插件可用于 DSH 桌面版和 Web 版。Mermaid Studio 0.4.3 的宿主版本范围是 `0.2.1-rc.2` 至 `0.4.0-alpha.1`，其中 0.4 alpha 已在官方 Web 宿主验收。
+插件可用于 DSH 桌面版和 Web 版。Mermaid Studio 0.4.4 声明兼容 DSH `0.2.1-rc.2` 至 `0.4.0-rc.1`（含预发布版本）。0.4.0-alpha.1 已在官方 Web 宿主验收；0.4.0-rc.1 已完成官方源码接口核对，真实宿主运行验收待补。
 
 ### 在 DSH 里输入包名安装
 
